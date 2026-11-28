@@ -1,0 +1,147 @@
+name: Build poryset
+
+# Builds on every push and pull request. On a tag, the builds are also packaged
+# (standalone macOS and Windows apps as .zip, Linux .tar.gz), uploaded as workflow
+# artifacts, and attached to a DRAFT GitHub Release. A draft is only visible to
+# the repository's maintainers until someone clicks Publish on it.
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - '*'
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build-linux:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        qtversion: ['5.14.2', '6.8.*']
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Linux dependencies
+        run: sudo apt-get update && sudo apt-get install -y libgl1-mesa-dev
+
+      - name: Install Qt
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ matrix.qtversion }}
+
+      - name: Build
+        run: |
+          qmake poryset.pro
+          make -j$(nproc)
+
+      - name: Package (tags only)
+        if: startsWith(github.ref, 'refs/tags/') && startsWith(matrix.qtversion, '6')
+        run: |
+          mkdir -p dist/poryset-linux
+          cp poryset LICENSE.md README.md CHANGELOG.md dist/poryset-linux/
+          tar -czf poryset-${{ github.ref_name }}-linux.tar.gz -C dist poryset-linux
+
+      - name: Upload artifact (tags only)
+        if: startsWith(github.ref, 'refs/tags/') && startsWith(matrix.qtversion, '6')
+        uses: actions/upload-artifact@v4
+        with:
+          name: poryset-linux
+          path: poryset-${{ github.ref_name }}-linux.tar.gz
+
+  build-macos:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            arch: arm64
+          - os: macos-15-intel
+            arch: intel
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Qt
+        uses: jurplel/install-qt-action@v4
+        with:
+          # First Qt version to support macOS 26 (same pin as porymap)
+          version: '6.10.*'
+
+      - name: Build
+        run: |
+          qmake -config release poryset.pro
+          make -j$(sysctl -n hw.ncpu)
+
+      - name: Package standalone app (tags only)
+        if: startsWith(github.ref, 'refs/tags/')
+        run: packaging/macos/package.sh poryset.app poryset-${{ github.ref_name }}-macos-${{ matrix.arch }}.zip
+
+      - name: Upload artifact (tags only)
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: actions/upload-artifact@v4
+        with:
+          name: poryset-macos-${{ matrix.arch }}
+          path: poryset-${{ github.ref_name }}-macos-${{ matrix.arch }}.zip
+
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up MSVC
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Install Qt
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.8.*'
+          arch: win64_msvc2022_64
+
+      - name: Build
+        shell: pwsh
+        run: |
+          qmake -config release poryset.pro
+          nmake
+
+      - name: Package standalone app (tags only)
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem -Recurse -Filter poryset.exe | Select-Object -First 1
+          packaging\windows\package.ps1 $exe.FullName poryset-${{ github.ref_name }}-windows.zip
+
+      - name: Upload artifact (tags only)
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: actions/upload-artifact@v4
+        with:
+          name: poryset-windows
+          path: poryset-${{ github.ref_name }}-windows.zip
+
+  draft-release:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: [build-linux, build-macos, build-windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download packages
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Create draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${{ github.ref_name }}" dist/* \
+            --repo "${{ github.repository }}" \
+            --draft \
+            --title "poryset ${{ github.ref_name }}" \
+            --notes "See CHANGELOG.md for what's new."

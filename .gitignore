@@ -1,0 +1,39 @@
+# qmake / make output
+Makefile*
+.qmake.stash
+*.o
+*.obj
+moc_*.cpp
+moc_*.h
+moc_predefs.h
+ui_*.h
+qrc_*.cpp
+object_script.*
+/debug/
+/release/
+/build*/
+
+# App binaries
+/poryset
+/poryset.app/
+/poryset.exe
+
+# Packages
+/dist/
+
+# Qt Creator / IDEs
+*.pro.user
+*.pro.user.*
+*.autosave
+.qtc_clangd/
+.vscode/
+.idea/
+compile_commands.json
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Throwaway library used for manual testing
+/testdata/scratch-library.json*
+/testdata/scratch.cfg
