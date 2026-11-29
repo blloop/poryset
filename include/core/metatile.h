@@ -22,7 +22,7 @@ constexpr int kPixelsPerLayer = kMetatileDim * kMetatileDim; // 256
 QString layerName(Layer layer); // "Bottom", "Middle", "Top"
 
 // One 16x16 block of a single layer: 256 colors in row-major order.
-// This is what the library stores as a "metatile", and what prefabs are made of.
+// This is what the library stores as a "metatile".
 // Value-initialized blocks (LayerBlock{}) are fully transparent.
 using LayerBlock = std::array<GbaColor, kPixelsPerLayer>;
 
@@ -62,9 +62,9 @@ private:
     QSharedDataPointer<Data> d;
 };
 
-// A width x height grid of single-layer 16x16 blocks, row-major: a prefab's
-// pixels. Prefabs have no Bottom/Middle/Top; the layer is chosen when the prefab
-// is placed in a tileset.
+// A width x height grid of single-layer 16x16 blocks, row-major. Library
+// metatiles have no Bottom/Middle/Top; the layer is chosen when one is placed in
+// a tileset.
 class LayerGrid {
 public:
     LayerGrid() = default;

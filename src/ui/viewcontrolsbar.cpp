@@ -44,7 +44,7 @@ ViewControlsBar::ViewControlsBar(QWidget *parent) : QWidget(parent) {
     const char *const objectNames[3] = { "toolButton_PlaceBottom", "toolButton_PlaceMiddle", "toolButton_PlaceTop" };
     for (int i = 0; i < kLayerCount; ++i) {
         m_activeButtons[i] = makeToggle(m_activeGroup, QLatin1String(objectNames[i]), QLatin1String(shortNames[i]),
-                                        tr("Place prefabs on the %1 layer (%2)").arg(layerName(kAllLayers[i])).arg(i + 1));
+                                        tr("Place metatiles on the %1 layer (%2)").arg(layerName(kAllLayers[i])).arg(i + 1));
         m_activeButtons[i]->setAutoExclusive(true);
         activeLayout->addWidget(m_activeButtons[i]);
         const Layer layer = kAllLayers[i];
@@ -56,16 +56,6 @@ ViewControlsBar::ViewControlsBar(QWidget *parent) : QWidget(parent) {
     m_activeGroup->setVisible(false);
     layout->addWidget(m_activeGroup);
 
-    layout->addStretch(1);
-
-    layout->addWidget(new QLabel(tr("Grid:"), this));
-    m_grid16 = makeToggle(this, QStringLiteral("toolButton_Grid16"), tr("16×16"), tr("Grid lines every 16 px (metatile boundaries)"));
-    m_grid8 = makeToggle(this, QStringLiteral("toolButton_Grid8"), tr("8×8"), tr("Grid lines every 8 px (tile boundaries)"));
-    m_grid16->setAutoExclusive(true);
-    m_grid8->setAutoExclusive(true);
-    m_grid16->setChecked(true);
-    layout->addWidget(m_grid16);
-    layout->addWidget(m_grid8);
     layout->addStretch(1);
 
     layout->addWidget(new QLabel(tr("Zoom:"), this));
@@ -83,12 +73,6 @@ ViewControlsBar::ViewControlsBar(QWidget *parent) : QWidget(parent) {
             if (m_state) m_state->setLayerVisible(layer, on);
         });
     }
-    connect(m_grid16, &QToolButton::toggled, this, [this](bool on) {
-        if (on && m_state) m_state->setGridMode(GridMode::Grid16);
-    });
-    connect(m_grid8, &QToolButton::toggled, this, [this](bool on) {
-        if (on && m_state) m_state->setGridMode(GridMode::Grid8);
-    });
     connect(m_zoom, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int index) {
         if (index >= 0 && m_state) m_state->setZoom(m_zoom->itemData(index).toInt());
     });
@@ -101,7 +85,6 @@ void ViewControlsBar::setViewState(ViewState *state) {
     m_state = state;
     if (!m_state) return;
     connect(m_state, &ViewState::layersChanged, this, &ViewControlsBar::syncFromState);
-    connect(m_state, &ViewState::gridModeChanged, this, &ViewControlsBar::syncFromState);
     connect(m_state, &ViewState::zoomChanged, this, &ViewControlsBar::syncFromState);
     connect(m_state, &ViewState::activeLayerChanged, this, &ViewControlsBar::syncFromState);
     syncFromState();
@@ -112,12 +95,6 @@ void ViewControlsBar::syncFromState() {
     for (int i = 0; i < kLayerCount; ++i) {
         const QSignalBlocker blocker(m_layerButtons[i]);
         m_layerButtons[i]->setChecked(m_state->isLayerVisible(kAllLayers[i]));
-    }
-    {
-        const QSignalBlocker b1(m_grid16), b2(m_grid8);
-        const bool grid16 = m_state->gridMode() == GridMode::Grid16;
-        m_grid16->setChecked(grid16);
-        m_grid8->setChecked(!grid16);
     }
     {
         const QSignalBlocker blocker(m_zoom);

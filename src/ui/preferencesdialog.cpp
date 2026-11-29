@@ -2,7 +2,6 @@
 
 #include "core/tilesetscaffold.h"
 
-#include <QCheckBox>
 #include <QColorDialog>
 #include <QComboBox>
 #include <QDialogButtonBox>
@@ -56,8 +55,6 @@ PreferencesDialog::PreferencesDialog(const Preferences &current, QWidget *parent
     // Canvases
     m_zoom = zoomCombo(this, QStringLiteral("comboBox_DefaultZoom"));
     form->addRow(tr("Tileset zoom"), m_zoom);
-    m_editorZoom = zoomCombo(this, QStringLiteral("comboBox_EditorZoom"));
-    form->addRow(tr("Prefab Editor zoom"), m_editorZoom);
 
     m_grid = new QComboBox(this);
     m_grid->setObjectName(QStringLiteral("comboBox_GridMode"));
@@ -81,10 +78,6 @@ PreferencesDialog::PreferencesDialog(const Preferences &current, QWidget *parent
     m_pickerScale->setRange(1, 4);
     m_pickerScale->setSuffix(QStringLiteral("×"));
     form->addRow(tr("Thumbnail size"), m_pickerScale);
-
-    m_linkStatus = new QCheckBox(tr("Show link status borders"), this);
-    m_linkStatus->setObjectName(QStringLiteral("checkBox_ShowLinkStatus"));
-    form->addRow(QString(), m_linkStatus);
     layout->addLayout(form);
 
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel | QDialogButtonBox::RestoreDefaults, this);
@@ -121,13 +114,11 @@ void PreferencesDialog::load(const Preferences &p) {
     m_location->setText(QDir::toNativeSeparators(p.tilesetsRoot));
     m_height->setValue(p.defaultNewHeight);
     m_zoom->setCurrentIndex(m_zoom->findData(p.defaultZoom));
-    m_editorZoom->setCurrentIndex(m_editorZoom->findData(p.editorDefaultZoom));
     m_grid->setCurrentIndex(m_grid->findData(p.gridMode));
     m_gridColorValue = p.gridColor;
     updateColorButton();
     m_display->setCurrentIndex(m_display->findData(static_cast<int>(p.transparentDisplay)));
     m_pickerScale->setValue(p.pickerScale);
-    m_linkStatus->setChecked(p.showLinkStatus);
 }
 
 void PreferencesDialog::updateColorButton() {
@@ -149,11 +140,9 @@ Preferences PreferencesDialog::preferences() const {
     if (p.tilesetsRoot.isEmpty()) p.tilesetsRoot = Preferences::defaults().tilesetsRoot;
     p.defaultNewHeight = m_height->value();
     p.defaultZoom = m_zoom->currentData().toInt();
-    p.editorDefaultZoom = m_editorZoom->currentData().toInt();
     p.gridMode = m_grid->currentData().toInt();
     p.gridColor = m_gridColorValue;
     p.transparentDisplay = static_cast<TransparentDisplay>(m_display->currentData().toInt());
     p.pickerScale = m_pickerScale->value();
-    p.showLinkStatus = m_linkStatus->isChecked();
     return p;
 }

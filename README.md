@@ -1,10 +1,13 @@
 # poryset
 
 A cross-platform tileset asset manager for [porymap](https://github.com/huderlem/porymap) projects. poryset builds
-GBA tilesets from reusable metatiles and prefabs, and writes the `bottom.png`, `middle.png` and `top.png` layer
+GBA tilesets from reusable metatiles, and writes the `bottom.png`, `middle.png` and `top.png` layer
 images that [porytiles](https://github.com/grunt-lucas/porytiles) compiles.
 
 poryset writes transparency as `rgb(248,0,248)`, so run porytiles with `--extrinsic-transparency 248,0,248`.
+
+A tileset is just its three PNGs; poryset writes nothing else into the tileset folder. Placing a metatile copies its
+pixels into the layer, so editing or deleting it in the library later doesn't change tilesets it was placed in.
 
 The design and build plan are in [part_00_overview.md](part_00_overview.md) and the `part_NN_*.md` files.
 
@@ -81,7 +84,7 @@ Open `poryset.pro` in Qt Creator, choose a kit, and press Run.
 
 ## Running with separate data (for testing)
 
-poryset keeps its prefab library and settings in the app data folder (`~/Library/Application Support/poryset/` on
+poryset keeps its metatile library and settings in the app data folder (`~/Library/Application Support/poryset/` on
 macOS). To try things without touching them, point it at other files:
 
 ```bash
@@ -94,30 +97,31 @@ tileset at startup.
 ## Preferences
 
 Edit → Preferences… (poryset → Settings… on macOS, Cmd+,) sets the tilesets folder, the default new-tileset height,
-the default zooms, the grid size and color, how transparent pixels are shown, the thumbnail size, and whether
-link-status borders are shown. They're saved in `poryset.cfg`; a value poryset can't use falls back to its default.
+the default zoom, the grid size and color, how transparent pixels are shown, and the thumbnail size. They're saved
+in `poryset.cfg`; a value poryset can't use falls back to its default.
 
 ## Packaging
 
-CI builds every push. Pushing a tag also builds the downloads. Like porymap, poryset ships as a standalone app with
-no installer: unzip it and run it.
+Every push to `main` builds and packages the downloads (pull requests only build). Like porymap, poryset ships as a
+standalone app with no installer.
 
 | Platform | File | What's inside |
 | --- | --- | --- |
 | macOS (Apple Silicon, Intel) | `poryset-<tag>-macos-arm64.zip`, `…-macos-intel.zip` | `poryset.app`, with Qt bundled. Run it from anywhere, or drag it to Applications. |
-| Windows (64-bit) | `poryset-<tag>-windows.zip` | A `poryset` folder with `poryset.exe` and the Qt and Visual C++ DLLs it needs. Keep the folder together and run `poryset.exe`. |
+| Windows (64-bit) | `poryset-<tag>-windows.zip` | A single, self-contained `poryset.exe` (Qt is linked in statically). Extract it anywhere and run it. |
 | Linux | `poryset-<tag>-linux.tar.gz` | The binary plus docs; needs Qt 6 installed |
 
-They're attached to a **draft** GitHub Release for the tag. A draft is visible only to the repository's maintainers;
-nothing is public until someone clicks **Publish release** on it.
+Pushing a tag doesn't build again: it takes the packages from the `main` build of the tagged commit (waiting for that
+build if it's still running) and attaches them to a **draft** GitHub Release for the tag. A draft is visible only to the
+repository's maintainers; nothing is public until someone clicks **Publish release** on it.
 
 ### Cutting a release
 
 1. Under `## [Unreleased]` in `CHANGELOG.md`, rename the section to the version and date, and set `VERSION` in
-   `poryset.pro` to the same version (see [Changelog](#changelog)). Commit.
-2. Tag and push: `git tag v0.1.0 && git push origin v0.1.0`
-3. Wait for the **Build poryset** run on the Actions tab. When it finishes, open **Releases**, check the draft, and
-   click **Publish release**.
+   `poryset.pro` to the same version (see [Changelog](#changelog)). Commit and push to `main`.
+2. Tag that commit and push the tag: `git tag v0.2.0 && git push origin v0.2.0`. The commit must have its own `main`
+   build: it has to be the latest commit of a push (GitHub builds only the newest commit of each push).
+3. When the tag's **Build poryset** run finishes, open **Releases**, check the draft, and click **Publish release**.
 
 ### Packaging locally (macOS)
 
@@ -127,17 +131,22 @@ packaging/macos/package.sh build/poryset.app dist/poryset-macos.zip
 
 ### Packaging locally (Windows)
 
-From the x64 Native Tools Command Prompt for Visual Studio, with your Qt MSVC kit's `bin` folder on `PATH`, in the
-repository root:
+Releases link Qt statically, so `poryset.exe` is one file. To build it the same way, install
+[MSYS2](https://www.msys2.org), open the **MSYS2 UCRT64** shell, and install the compiler and static Qt:
 
-```bat
-qmake -config release poryset.pro
-nmake
-powershell -ExecutionPolicy Bypass -File packaging\windows\package.ps1 release\poryset.exe dist\poryset-windows.zip
+```bash
+pacman -S --needed mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-make mingw-w64-ucrt-x86_64-qt6-static
 ```
 
-The script copies the Visual C++ runtime DLLs into the folder when it runs inside that Visual Studio prompt, so users
-don't need to install the redistributable.
+Then, in the repository root:
+
+```bash
+/ucrt64/qt6-static/bin/qmake -config release poryset.pro
+mingw32-make -j$(nproc)
+```
+
+The program is `release/poryset.exe`. A normal (non-static) Qt from the Qt Online Installer also builds poryset, but
+that `poryset.exe` needs Qt's DLLs next to it (`windeployqt` copies them).
 
 ### Unsigned builds
 

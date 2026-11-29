@@ -10,7 +10,7 @@
 
 class QActionGroup;
 class QLabel;
-class PrefabEditor;
+class TilemapEditor;
 class TilesetSession;
 class ViewState;
 
@@ -26,7 +26,6 @@ class MainWindow : public QMainWindow {
     Q_OBJECT
 
 public:
-    static constexpr int kContextPanelDefaultWidth = 100;
     static constexpr int kContextPanelMinWidth = 80;
 
     // libraryPath / configPath: the files to use; empty = the default machine-wide ones.
@@ -42,7 +41,7 @@ public:
     ViewState *viewState() const { return m_viewState; }
 
 public slots:
-    void openPrefabEditor();
+    void openTilemapEditor();
 
 protected:
     void resizeEvent(QResizeEvent *event) override;
@@ -92,28 +91,23 @@ private:
     void showPorytilesHelp();
     void updateWindowTitle();
     void updateContextPanelMaxWidth();
+    // Widens the context panel (up to half the window) so the tilemap's 8 columns fit.
+    void fitContextPanelToTilemap();
     // Shows a message for a blocked action; true if placing on the active layer is blocked.
     bool activeLayerBlocked();
-    // Banner and cell markers for out-of-date / edited-outside / deleted links (part 10).
-    void updateLinkStatus();
-    // After opening: asks what to do with cell layers changed outside poryset.
-    void resolveExternalEdits();
 
     Ui::MainWindow *ui;
     poryset::Config m_config;
     poryset::Preferences m_prefs;
     poryset::Library *m_library;
     TilesetSession *m_session;
-    PrefabEditor *m_prefabEditor = nullptr;
+    TilemapEditor *m_tilemapEditor = nullptr;
     ViewState *m_viewState;
     QActionGroup *m_activeLayerActions = nullptr;
     QLabel *m_positionLabel;
     QLabel *m_metatileLabel;
     QLabel *m_colorsLabel;
-    QLabel *m_linksLabel;
     QLabel *m_zoomLabel;
-    QLabel *m_linkBanner = nullptr;
-    QAction *m_showLinkStatus = nullptr;
 
     bool m_hovering = false;
     QPoint m_hoverPixel;

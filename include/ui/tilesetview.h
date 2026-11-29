@@ -33,19 +33,21 @@ public:
     // Draws a 1-pixel outline around the pixel under the mouse (for painting).
     void setHoverOutlineEnabled(bool enabled);
 
+    // Fit mode (the Tilemap Editor): the image is scaled by the same amount both
+    // ways to fill as much of the view as it can without going past its edges,
+    // centered on a black background, with a line around every pixel. The scale
+    // follows the view's size; setZoom and Ctrl+wheel zoom are ignored.
+    void setFitToView(bool enabled);
+    bool fitsToView() const { return m_fit; }
+    // Fit mode: where the image is drawn, in viewport pixels.
+    QRect fitRect() const;
+
     // A placement preview drawn over the image: `image` at 60% opacity with its
     // top-left at `topLeft` (image pixels), an outline, and a small tag (e.g. "B").
     // `invalid` draws it red (doesn't fit).
     void setOverlay(const QImage &image, QPoint topLeft, const QColor &outline, const QString &tag, bool invalid);
     void clearOverlay();
 
-    // Borders on whole 16x16 cells: orange (out of date) or red dashed (problem).
-    struct CellMark {
-        QPoint cell;
-        bool problem = false;
-    };
-    void setCellMarks(const QVector<CellMark> &marks);
-    int cellMarkCount() const { return m_cellMarks.size(); }
     bool hasOverlay() const { return m_overlay.active; }
     QRect overlayRect() const { return m_overlay.active ? QRect(m_overlay.topLeft, m_overlay.image.size()) : QRect(); }
 
@@ -70,15 +72,22 @@ protected:
     void mouseMoveEvent(QMouseEvent *event) override;
     void mouseReleaseEvent(QMouseEvent *event) override;
     void wheelEvent(QWheelEvent *event) override;
+    void resizeEvent(QResizeEvent *event) override;
     bool viewportEvent(QEvent *event) override;
     void drawForeground(QPainter *painter, const QRectF &rect) override;
 
 private:
     void updateHover(const QPoint &viewPos);
+    void applyZoom(int zoom);
+    // Fit mode: the viewport x (or y) of each pixel edge, 0..count. Pixels and
+    // grid lines are both drawn on these, so they always line up.
+    QVector<int> fitEdges(bool vertical) const;
+    void drawFit(QPainter *painter);
     QPoint pixelAtViewPos(const QPoint &viewPos) const;
 
     QGraphicsScene *m_scene;
     QGraphicsPixmapItem *m_pixmapItem = nullptr;
+    QImage m_image;
     QSize m_imageSize;
     int m_zoom = 4;
     int m_gridSpacing = 16;
@@ -88,7 +97,7 @@ private:
     bool m_hoverOutline = false;
     QPoint m_hoverPixel;
     bool m_stroking = false;
-    QVector<CellMark> m_cellMarks;
+    bool m_fit = false;
     struct Overlay {
         bool active = false;
         QImage image;

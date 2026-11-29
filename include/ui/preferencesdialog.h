@@ -5,7 +5,6 @@
 
 #include <QDialog>
 
-class QCheckBox;
 class QComboBox;
 class QLineEdit;
 class QPushButton;
@@ -27,13 +26,11 @@ private:
     QLineEdit *m_location;
     QSpinBox *m_height;
     QComboBox *m_zoom;
-    QComboBox *m_editorZoom;
     QComboBox *m_grid;
     QPushButton *m_gridColor;
     QColor m_gridColorValue;
     QComboBox *m_display;
     QSpinBox *m_pickerScale;
-    QCheckBox *m_linkStatus;
 };
 
 #endif // PREFERENCESDIALOG_H

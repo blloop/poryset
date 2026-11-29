@@ -10,7 +10,7 @@ enum class GridMode { Grid16 = 16, Grid8 = 8 };
 
 // The display settings of one canvas: which layers are shown, the grid size,
 // the zoom and how fully transparent pixels are drawn. The main window has one;
-// the Prefab Editor will get its own so its toggles don't affect the main view.
+// the Tilemap Editor has its own, so its toggles don't affect the main view.
 class ViewState : public QObject {
     Q_OBJECT
 

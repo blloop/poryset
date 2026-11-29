@@ -11,95 +11,68 @@
 
 class QUndoStack;
 
-// The open tileset: its name and folder, its placement map, the pixels that map
-// resolves to, and its undo history. Placing and removing go through here so
-// every change is one undo step.
+// The open tileset: its name and folder, its pixels on each layer, and its undo
+// history. Placing and removing go through here so every change is one undo step.
+// Placing a library item copies its pixels in; later library edits don't change
+// the tileset.
 class TilesetSession : public QObject {
     Q_OBJECT
 
 public:
     explicit TilesetSession(poryset::Library *library, QObject *parent = nullptr);
 
-    // Starts a session from imported PNG pixels (every non-empty block is Raw).
+    // Starts a session from imported PNG pixels.
     void open(const QString &name, const QString &folderPath, const poryset::MetatileGrid &pngPixels);
-    // Starts a session from a loaded tileset folder (PNGs plus mapping). It starts
-    // modified if the import had to adjust pixels, so the next Save writes them.
+    // Starts a session from a loaded tileset folder. It starts modified if the
+    // import had to adjust pixels, so the next Save writes them.
     void open(const poryset::TilesetFile::LoadResult &loaded);
     void close();
 
-    // Writes the PNGs and poryset/tileset.json to the tileset's folder.
+    // Writes the three PNGs to the tileset's folder.
     bool save(QString *error);
     // Writes them to another folder, which becomes the tileset's folder.
     bool saveAs(const QString &folderPath, const QString &name, QString *error);
     // Changes the height (a multiple of 64 px) as one undoable step.
     bool resize(int heightPx);
 
-    // The mapping on disk couldn't be used, so Save is refused (Save As works).
-    bool isReadOnly() const { return m_readOnly; }
-    QString readOnlyReason() const { return m_readOnlyReason; }
-
     bool isOpen() const { return !m_map.isNull(); }
     QString name() const { return m_name; }
     QString folderPath() const { return m_folderPath; }
     const poryset::TilesetMap &map() const { return m_map; }
-    const poryset::MetatileGrid &resolved() const { return m_resolved; }
+    // The pixels of all three layers.
+    const poryset::MetatileGrid &pixels() const { return m_pixels; }
     QUndoStack *undoStack() const { return m_undoStack; }
     bool isModified() const;
 
-    // Places a library item with its top-left at (cx, cy) on `layer`. Returns
-    // false (and does nothing) if it doesn't fit or the item is gone.
-    bool place(int cx, int cy, poryset::Layer layer, poryset::DraftSave::Kind kind, const QUuid &id);
-    // Removes the placement under (cx, cy) on `layer`. False if there was nothing to remove.
+    // Stamps a tilemap selection onto `layer` with its top-left at (cx, cy), as one
+    // undo step. Empty slots in the selection place as transparent. Returns false
+    // (and does nothing) if it doesn't fit or the selection is empty.
+    bool place(int cx, int cy, poryset::Layer layer, const poryset::MetatileSelection &selection);
+    // Removes the placement (made since opening) under (cx, cy) on `layer`, or
+    // just that cell's pixels if they aren't from one. False if there was nothing to remove.
     bool removePlacementAt(int cx, int cy, poryset::Layer layer);
     // Clears only (cx, cy) on `layer`. False if it was already empty.
     bool clearCellLayer(int cx, int cy, poryset::Layer layer);
 
-    // The size (in cells) of a library item, or an invalid size if it's gone.
-    QSize itemSize(poryset::DraftSave::Kind kind, const QUuid &id) const;
-    // A library item's pixels.
-    poryset::LayerGrid itemPixels(poryset::DraftSave::Kind kind, const QUuid &id) const;
-
-    // Short description of what a cell layer holds, e.g. `Prefab "Garden" (1,0) #7`,
-    // plus its link state when that needs attention (e.g. " — out of date").
-    QString describe(int cx, int cy, poryset::Layer layer) const;
-
-    // Link states (part 10), worked out whenever the resolved pixels change.
-    struct LinkStats {
-        int outOfDate = 0;
-        int externallyEdited = 0;
-        int detached = 0;
-    };
-    LinkStats linkStats() const { return m_stats; }
-    poryset::LinkState linkState(int cx, int cy, poryset::Layer layer) const;
-
-    // For cell layers changed outside poryset: turn them into raw pixels as they are
-    // in the PNG (one undoable step)...
-    void keepExternalEdits();
-    // ...or keep the links, so the next Save writes the library version over them.
-    void useLibraryVersion();
 
     // Used by the undo commands.
     void applyChanges(const QVector<poryset::EntryChange> &changes, bool undo);
 
 signals:
-    // The resolved pixels changed (a placement, an undo, or a library edit).
+    // The pixels changed (a placement, an undo, or a resize).
     void contentChanged();
     void modifiedChanged(bool modified);
 
 private:
-    void reresolve();
-    void setForceModified(bool on);
+    void refreshPixels();
 
     poryset::Library *m_library;
     QUndoStack *m_undoStack;
     QString m_name;
     QString m_folderPath;
     poryset::TilesetMap m_map;
-    poryset::MetatileGrid m_resolved;
-    bool m_readOnly = false;
-    QString m_readOnlyReason;
-    bool m_forceModified = false; // e.g. the import adjusted pixels that haven't been saved yet
-    LinkStats m_stats;
+    poryset::MetatileGrid m_pixels;
+    bool m_forceModified = false; // the import adjusted pixels that haven't been saved yet
 public:
     // Used by the resize command.
     void replaceMap(const poryset::TilesetMap &map);

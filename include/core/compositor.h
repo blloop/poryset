@@ -33,7 +33,7 @@ QImage compose(const MetatileGrid &grid,
                LayerMask mask = LayerMask(),
                TransparentDisplay display = TransparentDisplay::Magenta);
 
-// Renders a single-layer grid (a prefab). Transparent pixels show the background.
+// Renders a single-layer grid (e.g. a library metatile). Transparent pixels show the background.
 QImage render(const LayerGrid &grid, TransparentDisplay display = TransparentDisplay::Magenta);
 
 } // namespace poryset

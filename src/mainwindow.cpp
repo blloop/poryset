@@ -6,9 +6,9 @@
 #include "core/tilesetfile.h"
 #include "core/tilesetimage.h"
 #include "core/tilesetscaffold.h"
-#include "ui/librarypicker.h"
+#include "ui/tilemappicker.h"
 #include "ui/newtilesetdialog.h"
-#include "ui/prefabeditor.h"
+#include "ui/tilemapeditor.h"
 #include "ui/preferencesdialog.h"
 #include "ui/resizetilesetdialog.h"
 #include "ui/tilesetsession.h"
@@ -50,11 +50,6 @@ QColor layerColor(Layer layer) {
     return Qt::black;
 }
 const char *const kShortLayerNames[kLayerCount] = { "B", "M", "T" };
-
-// "1 placed metatile" / "4 placed metatiles" (no translation files are loaded, so tr()'s %n plurals don't apply).
-QString placedMetatiles(int n) {
-    return n == 1 ? MainWindow::tr("1 placed metatile") : MainWindow::tr("%1 placed metatiles").arg(n);
-}
 }
 
 MainWindow::MainWindow(const QString &libraryPath, const QString &configPath, QWidget *parent)
@@ -67,7 +62,6 @@ MainWindow::MainWindow(const QString &libraryPath, const QString &configPath, QW
       m_positionLabel(new QLabel(this)),
       m_metatileLabel(new QLabel(this)),
       m_colorsLabel(new QLabel(this)),
-      m_linksLabel(new QLabel(this)),
       m_zoomLabel(new QLabel(this)) {
     ui->setupUi(this);
     connect(ui->actionQuit, &QAction::triggered, this, &QWidget::close);
@@ -80,27 +74,26 @@ MainWindow::MainWindow(const QString &libraryPath, const QString &configPath, QW
     ui->splitter_Main->setHandleWidth(6);
     ui->splitter_Main->handle(1)->setCursor(Qt::SplitHCursor);
     ui->widget_ContextPanel->setMinimumWidth(kContextPanelMinWidth);
-    ui->splitter_Main->setSizes({ width() - kContextPanelDefaultWidth, kContextPanelDefaultWidth });
     updateContextPanelMaxWidth();
+    fitContextPanelToTilemap();
 
-    // Metatiles / Prefabs picker (filled once the library is loaded below).
-    ui->libraryPicker->setEmptyHint(tr("Nothing here yet. Open the Prefab Editor to make one."));
+    // The tilemap (filled once the library is loaded below).
+    ui->tilemapPicker->setEmptyHint(tr("The tilemap is empty. Open the Tilemap Editor to make a metatile."));
 
     // Status bar readout of the hovered pixel, plus the zoom.
     const QFont mono = QFontDatabase::systemFont(QFontDatabase::FixedFont);
-    for (QLabel *label : { m_positionLabel, m_metatileLabel, m_colorsLabel, m_linksLabel, m_zoomLabel }) {
+    for (QLabel *label : { m_positionLabel, m_metatileLabel, m_colorsLabel, m_zoomLabel }) {
         label->setFont(mono);
         ui->statusBar->addPermanentWidget(label);
     }
-    m_linksLabel->setObjectName(QStringLiteral("label_Links"));
     clearPixelInfo();
 
     setUpViewControls();
     setUpPlacement();
 
-    // Prefab Editor: the context panel button and Tools > Prefab Editor (Ctrl+E).
-    connect(ui->pushButton_PrefabEditor, &QPushButton::clicked, this, &MainWindow::openPrefabEditor);
-    connect(ui->actionPrefab_Editor, &QAction::triggered, this, &MainWindow::openPrefabEditor);
+    // Tilemap Editor: the context panel button and Tools > Tilemap Editor (Ctrl+E).
+    connect(ui->pushButton_TilemapEditor, &QPushButton::clicked, this, &MainWindow::openTilemapEditor);
+    connect(ui->actionTilemap_Editor, &QAction::triggered, this, &MainWindow::openTilemapEditor);
 
     // File menu: Open Recent is rebuilt each time it opens.
     connect(ui->menuOpen_Recent, &QMenu::aboutToShow, this, &MainWindow::populateRecentMenu);
@@ -117,11 +110,11 @@ MainWindow::MainWindow(const QString &libraryPath, const QString &configPath, QW
 
     // Load the machine-wide library. Problems are shown once the window is up.
     m_library->load();
-    ui->libraryPicker->setLibrary(m_library);
+    ui->tilemapPicker->setLibrary(m_library);
     if (!m_library->loadWarnings().isEmpty()) {
         QTimer::singleShot(0, this, [this] {
             QMessageBox box(QMessageBox::Warning, tr("Library Problems"),
-                            tr("There were problems reading the prefab library at %1.")
+                            tr("There were problems reading the metatile library at %1.")
                                 .arg(QDir::toNativeSeparators(m_library->filePath())),
                             QMessageBox::Ok, this);
             box.setInformativeText(m_library->loadWarnings().join(QStringLiteral("\n\n")));
@@ -134,23 +127,21 @@ MainWindow::~MainWindow() {
     delete ui;
 }
 
-void MainWindow::openPrefabEditor() {
-    if (!m_prefabEditor) {
-        m_prefabEditor = new PrefabEditor(m_library, this);
-        m_prefabEditor->applyPreferences(m_prefs.editorDefaultZoom, m_prefs.gridColor, m_prefs.pickerScale);
+void MainWindow::openTilemapEditor() {
+    if (!m_tilemapEditor) {
+        m_tilemapEditor = new TilemapEditor(m_library, this);
+        m_tilemapEditor->applyPreferences(m_prefs.gridMode, m_prefs.gridColor, m_prefs.pickerScale);
     }
-    m_prefabEditor->show();
-    m_prefabEditor->raise();
-    m_prefabEditor->activateWindow();
-    // With something selected in the context panel, open it for editing.
-    if (!ui->libraryPicker->selectedId().isNull()) {
-        m_prefabEditor->openItem(ui->libraryPicker->selectedKind(), ui->libraryPicker->selectedId());
-    }
+    m_tilemapEditor->show();
+    m_tilemapEditor->raise();
+    m_tilemapEditor->activateWindow();
+    // The editor has its own selection: it opens with the first metatile loaded
+    // (or whatever it was last editing), not the main window's selection.
 }
 
 void MainWindow::closeEvent(QCloseEvent *event) {
-    // Give the Prefab Editor a chance to keep an unsaved draft, then the tileset.
-    if (m_prefabEditor && m_prefabEditor->isVisible() && !m_prefabEditor->close()) {
+    // Give the Tilemap Editor a chance to keep an unsaved draft, then the tileset.
+    if (m_tilemapEditor && m_tilemapEditor->isVisible() && !m_tilemapEditor->close()) {
         event->ignore();
         return;
     }
@@ -176,7 +167,6 @@ void MainWindow::restoreWindowSettings() {
     everythingChanged.gridMode = -1;
     everythingChanged.transparentDisplay = m_prefs.transparentDisplay == TransparentDisplay::Magenta
         ? TransparentDisplay::Checkerboard : TransparentDisplay::Magenta;
-    everythingChanged.showLinkStatus = !m_prefs.showLinkStatus;
     applyPreferences(everythingChanged);
     m_viewState->setZoom(m_config.intValue(QStringLiteral("zoom"), m_prefs.defaultZoom));
 }
@@ -186,10 +176,8 @@ void MainWindow::saveWindowSettings() {
     m_config.setValue(QStringLiteral("window_state"), QString::fromLatin1(saveState().toBase64()));
     m_config.setValue(QStringLiteral("splitter_state"), QString::fromLatin1(ui->splitter_Main->saveState().toBase64()));
     m_config.setValue(QStringLiteral("zoom"), QString::number(m_viewState->zoom()));
-    // The grid, transparent display and link-status choices made from the menus are remembered too.
-    m_prefs.gridMode = static_cast<int>(m_viewState->gridMode());
+    // The transparent display chosen from the View menu is remembered too.
     m_prefs.transparentDisplay = m_viewState->transparentDisplay();
-    m_prefs.showLinkStatus = !m_showLinkStatus || m_showLinkStatus->isChecked();
     m_prefs.save(m_config);
     m_config.save();
 }
@@ -225,7 +213,7 @@ void MainWindow::setUpHelpAndPreferences() {
         QMessageBox::about(this, tr("About poryset"),
             tr("<h3>poryset %1</h3>"
                "<p>A tileset asset manager for porymap projects. poryset builds tilesets from reusable "
-               "metatiles and prefabs and writes the bottom, middle and top layer images that porytiles compiles.</p>"
+               "metatiles and writes the bottom, middle and top layer images that porytiles compiles.</p>"
                "<p>Built with Qt %2 (running on Qt %3).</p>"
                "<p>Licensed under the GNU Lesser General Public License v3.0, the same as porymap.</p>")
                 .arg(QStringLiteral(PORYSET_VERSION), QStringLiteral(QT_VERSION_STR), QString::fromLatin1(qVersion())));
@@ -254,13 +242,11 @@ void MainWindow::applyPreferences(const Preferences &changedFrom) {
     if (m_prefs.transparentDisplay != changedFrom.transparentDisplay) {
         m_viewState->setTransparentDisplay(m_prefs.transparentDisplay);
     }
-    if (m_showLinkStatus && m_prefs.showLinkStatus != changedFrom.showLinkStatus) {
-        m_showLinkStatus->setChecked(m_prefs.showLinkStatus);
-    }
     ui->tilesetView->setGridColor(m_prefs.gridColor);
-    ui->libraryPicker->setScale(m_prefs.pickerScale);
-    if (m_prefabEditor) {
-        m_prefabEditor->applyPreferences(m_prefs.editorDefaultZoom, m_prefs.gridColor, m_prefs.pickerScale);
+    ui->tilemapPicker->setScale(m_prefs.pickerScale);
+    fitContextPanelToTilemap(); // a narrower panel (e.g. saved from before) would scroll sideways
+    if (m_tilemapEditor) {
+        m_tilemapEditor->applyPreferences(m_prefs.gridMode, m_prefs.gridColor, m_prefs.pickerScale);
     }
 }
 
@@ -282,8 +268,7 @@ void MainWindow::showPorytilesHelp() {
         "  %1\n"
         "\n"
         "It contains:\n"
-        "  bottom.png, middle.png, top.png   the three layers porytiles reads\n"
-        "  poryset/tileset.json              poryset's own placement data; porytiles ignores it\n").arg(folder);
+        "  bottom.png, middle.png, top.png   the three layers porytiles reads\n").arg(folder);
 
     QDialog dialog(this);
     dialog.setWindowTitle(tr("Using with porytiles"));
@@ -310,16 +295,9 @@ void MainWindow::showPorytilesHelp() {
 // ViewState changes update the canvas and keep every control in sync.
 
 void MainWindow::setUpViewControls() {
-    // The top bar (layer toggles, Place on, grid, zoom box) edits m_viewState directly.
+    // The top bar (layer toggles, Place on, zoom box) edits m_viewState directly.
     ui->viewControlsBar->setViewState(m_viewState);
     ui->viewControlsBar->setActiveLayerSelectorVisible(true);
-
-    // View > Grid.
-    auto *gridGroup = new QActionGroup(this);
-    gridGroup->addAction(ui->actionGrid_16x16);
-    gridGroup->addAction(ui->actionGrid_8x8);
-    connect(ui->actionGrid_16x16, &QAction::triggered, this, [this] { m_viewState->setGridMode(GridMode::Grid16); });
-    connect(ui->actionGrid_8x8, &QAction::triggered, this, [this] { m_viewState->setGridMode(GridMode::Grid8); });
 
     // View > Transparent Display.
     auto *displayGroup = new QActionGroup(this);
@@ -352,11 +330,11 @@ void MainWindow::setUpViewControls() {
         refreshCanvas();
         updatePreview();
         syncViewControls();
-        ui->libraryPicker->setTransparentDisplay(display);
+        ui->tilemapPicker->setTransparentDisplay(display);
     });
+    // The grid size comes from Preferences.
     connect(m_viewState, &ViewState::gridModeChanged, this, [this](GridMode mode) {
         ui->tilesetView->setGridSpacing(static_cast<int>(mode));
-        syncViewControls();
     });
     connect(m_viewState, &ViewState::zoomChanged, this, [this](int zoom) {
         ui->tilesetView->setZoom(zoom);
@@ -369,10 +347,6 @@ void MainWindow::setUpViewControls() {
 }
 
 void MainWindow::syncViewControls() {
-    const bool grid16 = m_viewState->gridMode() == GridMode::Grid16;
-    ui->actionGrid_16x16->setChecked(grid16);
-    ui->actionGrid_8x8->setChecked(!grid16);
-
     const bool magenta = m_viewState->transparentDisplay() == TransparentDisplay::Magenta;
     ui->actionTransparent_Magenta->setChecked(magenta);
     ui->actionTransparent_Checkerboard->setChecked(!magenta);
@@ -394,11 +368,11 @@ void MainWindow::refreshCanvas() {
     if (!m_session->isOpen()) {
         return;
     }
-    ui->tilesetView->setImage(compose(m_session->resolved(), m_viewState->layers(), m_viewState->transparentDisplay()));
+    ui->tilesetView->setImage(compose(m_session->pixels(), m_viewState->layers(), m_viewState->transparentDisplay()));
 }
 
 // ---------------------------------------------------------------------------
-// Placement: the always-on prefab tool.
+// Placement: click to stamp the tilemap selection (one metatile or a rectangle).
 
 void MainWindow::setUpPlacement() {
     // Edit > Undo / Redo (the tileset's history).
@@ -432,10 +406,10 @@ void MainWindow::setUpPlacement() {
     resize->setObjectName(QStringLiteral("actionResize_Tileset"));
     connect(resize, &QAction::triggered, this, &MainWindow::resizeTileset);
     tilesetMenu->addSeparator();
-    QAction *deselect = tilesetMenu->addAction(tr("Deselect Prefab"));
+    QAction *deselect = tilesetMenu->addAction(tr("Deselect"));
     deselect->setObjectName(QStringLiteral("actionDeselect"));
     deselect->setShortcut(QKeySequence(Qt::Key_Escape));
-    connect(deselect, &QAction::triggered, ui->libraryPicker, &LibraryPicker::clearSelection);
+    connect(deselect, &QAction::triggered, ui->tilemapPicker, &TilemapPicker::clearSelection);
     menuBar()->insertMenu(ui->menuTools->menuAction(), tilesetMenu);
 
     connect(m_viewState, &ViewState::activeLayerChanged, this, [this] {
@@ -451,7 +425,7 @@ void MainWindow::setUpPlacement() {
     connect(ui->tilesetView, &TilesetView::strokeStarted, this, &MainWindow::onLeftClick);
     connect(ui->tilesetView, &TilesetView::rightClicked, this, &MainWindow::onRightClick);
 
-    connect(ui->libraryPicker, &LibraryPicker::selectionChanged, this, [this] {
+    connect(ui->tilemapPicker, &TilemapPicker::selectionChanged, this, [this] {
         updatePreview();
         updateCanvasCursor();
     });
@@ -459,26 +433,8 @@ void MainWindow::setUpPlacement() {
         refreshCanvas();
         updatePreview();
         showPixelInfo();
-        updateLinkStatus();
     });
 
-    // Link status (part 10): a banner under the top bar, and View > Show Link Status for the cell markers.
-    m_linkBanner = new QLabel(this);
-    m_linkBanner->setObjectName(QStringLiteral("label_LinkBanner"));
-    m_linkBanner->setWordWrap(true);
-    m_linkBanner->setStyleSheet(QStringLiteral("background: #fff3cd; color: #5c4400; padding: 4px 8px;"));
-    m_linkBanner->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Maximum);
-    m_linkBanner->hide();
-    ui->verticalLayout_Tileset->insertWidget(1, m_linkBanner);
-    ui->menuView->addSeparator();
-    m_showLinkStatus = ui->menuView->addAction(tr("Show &Link Status"));
-    m_showLinkStatus->setObjectName(QStringLiteral("actionShow_Link_Status"));
-    m_showLinkStatus->setCheckable(true);
-    m_showLinkStatus->setChecked(true);
-    connect(m_showLinkStatus, &QAction::toggled, this, [this](bool on) {
-        m_prefs.showLinkStatus = on;
-        updateLinkStatus();
-    });
     connect(m_session, &TilesetSession::modifiedChanged, this, [this] {
         updateWindowTitle();
         updateFileActions();
@@ -490,7 +446,7 @@ void MainWindow::setUpPlacement() {
 bool MainWindow::activeLayerBlocked() {
     const Layer layer = m_viewState->activeLayer();
     if (!m_viewState->isLayerVisible(layer)) {
-        ui->statusBar->showMessage(tr("%1 is hidden — show it to place prefabs").arg(layerName(layer)), 4000);
+        ui->statusBar->showMessage(tr("%1 is hidden — show it to place metatiles").arg(layerName(layer)), 4000);
         return true;
     }
     return false;
@@ -502,10 +458,8 @@ void MainWindow::updateCanvasCursor() {
 }
 
 void MainWindow::updatePreview() {
-    const QUuid id = ui->libraryPicker->selectedId();
-    const DraftSave::Kind kind = ui->libraryPicker->selectedKind();
-    const QSize size = id.isNull() ? QSize() : m_session->itemSize(kind, id);
-    if (!m_session->isOpen() || !m_hovering || !size.isValid()) {
+    const LayerGrid item = m_library->selectionGrid(ui->tilemapPicker->selection());
+    if (!m_session->isOpen() || !m_hovering || item.isNull()) {
         ui->tilesetView->clearOverlay();
         if (m_showingFitMessage) {
             ui->statusBar->clearMessage();
@@ -517,8 +471,8 @@ void MainWindow::updatePreview() {
     const int cx = m_hoverPixel.x() / kMetatileDim;
     const int cy = m_hoverPixel.y() / kMetatileDim; // always snapped to 16x16
     const Layer layer = m_viewState->activeLayer();
+    const QSize size(item.widthMetatiles(), item.heightMetatiles());
     const bool fits = m_session->map().fits(cx, cy, size.width(), size.height());
-    const LayerGrid item = m_session->itemPixels(kind, id);
 
     QImage image;
     if (fits) {
@@ -527,7 +481,7 @@ void MainWindow::updatePreview() {
         MetatileGrid footprint(size.width(), size.height());
         for (int dy = 0; dy < size.height(); ++dy) {
             for (int dx = 0; dx < size.width(); ++dx) {
-                MetatilePixels cell = m_session->resolved().metatile(cx + dx, cy + dy);
+                MetatilePixels cell = m_session->pixels().metatile(cx + dx, cy + dy);
                 cell.setLayer(layer, item.block(dx, dy));
                 footprint.metatile(dx, dy) = cell;
             }
@@ -568,14 +522,15 @@ void MainWindow::onHoverLeft() {
 
 void MainWindow::onLeftClick(QPoint pixel) {
     if (!m_session->isOpen()) return;
-    const QUuid id = ui->libraryPicker->selectedId();
-    if (id.isNull()) {
-        ui->statusBar->showMessage(tr("Select a metatile or prefab in the panel on the right to place it."), 4000);
+    const MetatileSelection selection = ui->tilemapPicker->selection();
+    if (selection.isEmpty()) {
+        ui->statusBar->showMessage(tr("Select a metatile (or drag to select several) in the tilemap on the right "
+                                      "to place it."), 4000);
         return;
     }
     if (activeLayerBlocked()) return;
     const int cx = pixel.x() / kMetatileDim, cy = pixel.y() / kMetatileDim;
-    if (!m_session->place(cx, cy, m_viewState->activeLayer(), ui->libraryPicker->selectedKind(), id)) {
+    if (!m_session->place(cx, cy, m_viewState->activeLayer(), selection)) {
         ui->statusBar->showMessage(tr("Doesn't fit here"), 3000);
     }
 }
@@ -604,6 +559,17 @@ void MainWindow::updateContextPanelMaxWidth() {
     ui->widget_ContextPanel->setMaximumWidth(qMax(kContextPanelMinWidth, width() / 2));
 }
 
+void MainWindow::fitContextPanelToTilemap() {
+    const QMargins margins = ui->widget_ContextPanel->layout()->contentsMargins();
+    const int wanted = qMin(ui->tilemapPicker->preferredWidth() + margins.left() + margins.right(),
+                            ui->widget_ContextPanel->maximumWidth());
+    const QList<int> sizes = ui->splitter_Main->sizes();
+    if (sizes.size() == 2 && sizes[1] < wanted) {
+        const int total = sizes[0] + sizes[1];
+        ui->splitter_Main->setSizes({ qMax(0, total - wanted), wanted });
+    }
+}
+
 // ---------------------------------------------------------------------------
 // File actions
 
@@ -624,10 +590,10 @@ void MainWindow::on_pushButton_OpenTileset_clicked() {
 }
 
 void MainWindow::on_actionSave_triggered() {
-    // On macOS the menu bar is shared; if the Prefab Editor is the active window,
-    // Cmd+S means "save the prefab".
-    if (m_prefabEditor && QApplication::activeWindow() == m_prefabEditor) {
-        if (QAction *editorSave = m_prefabEditor->findChild<QAction *>(QStringLiteral("actionSave"))) {
+    // On macOS the menu bar is shared; if the Tilemap Editor is the active window,
+    // Cmd+S means "save the metatile".
+    if (m_tilemapEditor && QApplication::activeWindow() == m_tilemapEditor) {
+        if (QAction *editorSave = m_tilemapEditor->findChild<QAction *>(QStringLiteral("actionSave"))) {
             editorSave->trigger();
         }
         return;
@@ -663,9 +629,6 @@ bool MainWindow::resolveUnsavedChanges() {
 
 bool MainWindow::saveTileset() {
     if (!m_session->isOpen()) return false;
-    if (m_session->isReadOnly()) {
-        return saveTilesetAs();
-    }
     QString error;
     if (!m_session->save(&error)) {
         QMessageBox::critical(this, tr("Could Not Save Tileset"), error);
@@ -710,7 +673,7 @@ void MainWindow::closeTileset() {
 
 void MainWindow::resizeTileset() {
     if (!m_session->isOpen()) return;
-    const int current = m_session->resolved().heightPx();
+    const int current = m_session->pixels().heightPx();
     ResizeTilesetDialog dialog(current, this);
     if (dialog.exec() != QDialog::Accepted || dialog.heightPx() == current) return;
     const int height = dialog.heightPx();
@@ -770,7 +733,7 @@ void MainWindow::rememberRecent(const QString &folderPath) {
 
 void MainWindow::updateFileActions() {
     const bool open = m_session->isOpen();
-    ui->actionSave->setEnabled(open && !m_session->isReadOnly());
+    ui->actionSave->setEnabled(open);
     ui->actionSave_As->setEnabled(open);
     ui->actionClose_Tileset->setEnabled(open);
     if (QAction *resize = findChild<QAction *>(QStringLiteral("actionResize_Tileset"))) {
@@ -787,11 +750,6 @@ void MainWindow::newTileset() {
         return;
     }
     if (!openTilesetFolder(dialog.createdFolderPath())) return;
-    // Write the (empty) mapping straight away, so the folder is a complete poryset tileset.
-    QString error;
-    if (!m_session->save(&error)) {
-        QMessageBox::warning(this, tr("Could Not Save Tileset"), error);
-    }
     ui->statusBar->showMessage(tr("Created %1").arg(QDir::toNativeSeparators(dialog.createdFolderPath())));
 }
 
@@ -845,7 +803,7 @@ bool MainWindow::openTilesetFolder(const QString &folderPath) {
         }
         if (report.paddedFromHeightPx) {
             lines << tr("The height was padded from %1 px to %2 px with transparent rows.")
-                         .arg(report.paddedFromHeightPx).arg(m_session->resolved().heightPx());
+                         .arg(report.paddedFromHeightPx).arg(m_session->pixels().heightPx());
         }
         QMessageBox box(QMessageBox::Information, tr("Tileset Colors Adjusted"),
                         tr("Some pixels in %1 weren't valid 15-bit GBA art and were adjusted. "
@@ -854,85 +812,7 @@ bool MainWindow::openTilesetFolder(const QString &folderPath) {
         box.setInformativeText(lines.join(QLatin1Char('\n')));
         box.exec();
     }
-    resolveExternalEdits();
-    if (result.readOnly) {
-        QMessageBox::warning(this, tr("Opened Read-Only"),
-                             tr("%1\n\nThe tileset's pixels are shown, but Save is turned off so the mapping file "
-                                "isn't overwritten. Use Save As to save a copy.").arg(result.readOnlyReason));
-    } else if (!result.warnings.isEmpty()) {
-        QMessageBox::information(this, tr("Tileset Opened"), result.warnings.join(QStringLiteral("\n\n")));
-    }
     return true;
-}
-
-void MainWindow::resolveExternalEdits() {
-    const int count = m_session->linkStats().externallyEdited;
-    if (count == 0) return;
-    QMessageBox box(QMessageBox::Question, tr("Edited Outside poryset"),
-                    (count == 1 ? tr("%1 in %2 was changed outside poryset since the last save.")
-                                : tr("%1 in %2 were changed outside poryset since the last save."))
-                        .arg(placedMetatiles(count), m_session->name()),
-                    QMessageBox::NoButton, this);
-    box.setInformativeText(tr("Keep External Edits keeps the PNG pixels and unlinks those cells from the library "
-                              "(you can undo this). Use Library Version keeps the links, and the next Save "
-                              "overwrites the outside edits."));
-    QPushButton *keep = box.addButton(tr("Keep External Edits"), QMessageBox::AcceptRole);
-    QPushButton *library = box.addButton(tr("Use Library Version"), QMessageBox::DestructiveRole);
-    box.setDefaultButton(keep);
-    box.exec();
-    if (box.clickedButton() == library) {
-        m_session->useLibraryVersion();
-    } else {
-        Q_UNUSED(keep);
-        m_session->keepExternalEdits();
-    }
-}
-
-void MainWindow::updateLinkStatus() {
-    if (!m_linkBanner) return;
-    if (!m_session->isOpen()) {
-        m_linkBanner->hide();
-        ui->tilesetView->setCellMarks({});
-        return;
-    }
-    const TilesetSession::LinkStats stats = m_session->linkStats();
-    QStringList lines;
-    if (stats.outOfDate) {
-        lines << tr("%1 changed in the library since the last save. Save to update the PNGs.")
-                     .arg(placedMetatiles(stats.outOfDate));
-    }
-    if (stats.externallyEdited) {
-        lines << (stats.externallyEdited == 1 ? tr("%1 was changed outside poryset since the last save.")
-                                              : tr("%1 were changed outside poryset since the last save."))
-                     .arg(placedMetatiles(stats.externallyEdited));
-    }
-    if (stats.detached) {
-        lines << (stats.detached == 1 ? tr("%1 links to a deleted library item. Its last saved pixels are kept.")
-                                      : tr("%1 link to deleted library items. Their last saved pixels are kept."))
-                     .arg(placedMetatiles(stats.detached));
-    }
-    m_linkBanner->setText(lines.join(QLatin1Char('\n')));
-    m_linkBanner->setVisible(!lines.isEmpty());
-
-    QVector<TilesetView::CellMark> marks;
-    if (m_showLinkStatus && m_showLinkStatus->isChecked() && (stats.outOfDate || stats.externallyEdited || stats.detached)) {
-        const TilesetMap &map = m_session->map();
-        for (int cy = 0; cy < map.heightMetatiles(); ++cy) {
-            for (int cx = 0; cx < map.widthMetatiles(); ++cx) {
-                bool orange = false, red = false;
-                for (Layer layer : kAllLayers) {
-                    switch (m_session->linkState(cx, cy, layer)) {
-                    case LinkState::OutOfDate:        orange = true; break;
-                    case LinkState::ExternallyEdited:
-                    case LinkState::Detached:         red = true; break;
-                    default: break;
-                    }
-                }
-                if (red || orange) marks.append({ QPoint(cx, cy), red });
-            }
-        }
-    }
-    ui->tilesetView->setCellMarks(marks);
 }
 
 void MainWindow::updateWindowTitle() {
@@ -940,17 +820,15 @@ void MainWindow::updateWindowTitle() {
         setWindowTitle(QStringLiteral("poryset"));
         return;
     }
-    setWindowTitle(QStringLiteral("%1%2%3 \u2014 poryset")
-        .arg(m_session->name(),
-             m_session->isModified() ? QStringLiteral("*") : QString(),
-             m_session->isReadOnly() ? tr(" (read-only)") : QString()));
+    setWindowTitle(QStringLiteral("%1%2 \u2014 poryset")
+        .arg(m_session->name(), m_session->isModified() ? QStringLiteral("*") : QString()));
 }
 
 // ---------------------------------------------------------------------------
 // Status bar
 
 void MainWindow::showPixelInfo() {
-    const MetatileGrid &grid = m_session->resolved();
+    const MetatileGrid &grid = m_session->pixels();
     if (!m_hovering || grid.isNull() || !grid.containsPx(m_hoverPixel.x(), m_hoverPixel.y())) {
         clearPixelInfo();
         return;
@@ -963,22 +841,18 @@ void MainWindow::showPixelInfo() {
     m_positionLabel->setText(QStringLiteral("x %1, y %2").arg(pixel.x(), 4).arg(pixel.y(), 4));
     m_metatileLabel->setText(QStringLiteral("metatile #%1 (%2,%3)").arg(index).arg(col).arg(row));
 
-    QStringList colors, links;
+    QStringList colors;
     for (int i = 0; i < kLayerCount; ++i) {
         const Layer layer = kAllLayers[i];
         const GbaColor c = grid.pixel(layer, pixel.x(), pixel.y());
         colors << QStringLiteral("%1 %2").arg(QLatin1String(kShortLayerNames[i]),
                                               c.isTransparent() ? QStringLiteral("transparent") : c.toHex());
-        const QString marker = layer == m_viewState->activeLayer() ? QStringLiteral("▸") : QString();
-        links << QStringLiteral("%1%2: %3").arg(marker, QLatin1String(kShortLayerNames[i]), m_session->describe(col, row, layer));
     }
     m_colorsLabel->setText(colors.join(QStringLiteral("  ")));
-    m_linksLabel->setText(links.join(QStringLiteral(" · ")));
 }
 
 void MainWindow::clearPixelInfo() {
     m_positionLabel->setText(QString());
     m_metatileLabel->setText(QString());
     m_colorsLabel->setText(QString());
-    m_linksLabel->setText(QString());
 }

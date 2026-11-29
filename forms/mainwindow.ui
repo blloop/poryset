@@ -173,17 +173,17 @@
          <number>2</number>
         </property>
         <item>
-         <widget class="QPushButton" name="pushButton_PrefabEditor">
+         <widget class="QPushButton" name="pushButton_TilemapEditor">
           <property name="toolTip">
-           <string>Open the Prefab Editor (Ctrl+E)</string>
+           <string>Open the Tilemap Editor (Ctrl+E)</string>
           </property>
           <property name="text">
-           <string>Prefab Editor…</string>
+           <string>Tilemap Editor…</string>
           </property>
          </widget>
         </item>
         <item>
-         <widget class="LibraryPicker" name="libraryPicker"/>
+         <widget class="TilemapPicker" name="tilemapPicker"/>
         </item>
        </layout>
       </widget>
@@ -223,13 +223,6 @@
     <property name="title">
      <string>&amp;View</string>
     </property>
-    <widget class="QMenu" name="menuGrid">
-     <property name="title">
-      <string>&amp;Grid</string>
-     </property>
-     <addaction name="actionGrid_16x16"/>
-     <addaction name="actionGrid_8x8"/>
-    </widget>
     <widget class="QMenu" name="menuTransparent_Display">
      <property name="title">
       <string>&amp;Transparent Display</string>
@@ -241,14 +234,13 @@
     <addaction name="actionZoom_Out"/>
     <addaction name="actionReset_Zoom"/>
     <addaction name="separator"/>
-    <addaction name="menuGrid"/>
     <addaction name="menuTransparent_Display"/>
    </widget>
    <widget class="QMenu" name="menuTools">
     <property name="title">
      <string>&amp;Tools</string>
     </property>
-    <addaction name="actionPrefab_Editor"/>
+    <addaction name="actionTilemap_Editor"/>
    </widget>
    <addaction name="menuFile"/>
    <addaction name="menuView"/>
@@ -306,9 +298,9 @@
     <enum>QAction::QuitRole</enum>
    </property>
   </action>
-  <action name="actionPrefab_Editor">
+  <action name="actionTilemap_Editor">
    <property name="text">
-    <string>&amp;Prefab Editor…</string>
+    <string>&amp;Tilemap Editor…</string>
    </property>
    <property name="shortcut">
     <string>Ctrl+E</string>
@@ -330,25 +322,6 @@
    </property>
    <property name="shortcut">
     <string>Ctrl+0</string>
-   </property>
-  </action>
-  <action name="actionGrid_16x16">
-   <property name="checkable">
-    <bool>true</bool>
-   </property>
-   <property name="checked">
-    <bool>true</bool>
-   </property>
-   <property name="text">
-    <string>16×16</string>
-   </property>
-  </action>
-  <action name="actionGrid_8x8">
-   <property name="checkable">
-    <bool>true</bool>
-   </property>
-   <property name="text">
-    <string>8×8</string>
    </property>
   </action>
   <action name="actionTransparent_Magenta">
@@ -373,9 +346,9 @@
  </widget>
  <customwidgets>
   <customwidget>
-   <class>LibraryPicker</class>
+   <class>TilemapPicker</class>
    <extends>QWidget</extends>
-   <header>ui/librarypicker.h</header>
+   <header>ui/tilemappicker.h</header>
    <container>0</container>
   </customwidget>
   <customwidget>

@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <ui version="4.0">
- <class>PrefabEditor</class>
- <widget class="QMainWindow" name="PrefabEditor">
+ <class>TilemapEditor</class>
+ <widget class="QMainWindow" name="TilemapEditor">
   <property name="geometry">
    <rect>
     <x>0</x>
@@ -11,7 +11,7 @@
    </rect>
   </property>
   <property name="windowTitle">
-   <string>Prefab Editor</string>
+   <string>Tilemap Editor</string>
   </property>
   <widget class="QWidget" name="centralWidget">
    <layout class="QVBoxLayout" name="verticalLayout_Central" stretch="0,1">
@@ -42,7 +42,7 @@
        <string notr="true">background: #fff3cd; color: #5c4400; padding: 6px;</string>
       </property>
       <property name="text">
-       <string>This library was saved by a newer version of poryset, so it is read-only. Prefabs can be viewed but not changed.</string>
+       <string>This library was saved by a newer version of poryset, so it is read-only. Metatiles can be viewed but not changed.</string>
       </property>
       <property name="wordWrap">
        <bool>true</bool>
@@ -80,47 +80,23 @@
         <item>
          <widget class="QLabel" name="label_Manager">
           <property name="text">
-           <string>&lt;b&gt;Library&lt;/b&gt;</string>
+           <string>&lt;b&gt;Tilemap&lt;/b&gt;</string>
           </property>
          </widget>
         </item>
         <item>
-         <widget class="LibraryPicker" name="libraryPicker"/>
+         <widget class="TilemapPicker" name="tilemapPicker"/>
         </item>
         <item>
          <layout class="QGridLayout" name="gridLayout_ManagerButtons">
           <item row="0" column="0">
            <widget class="QPushButton" name="pushButton_New">
             <property name="text">
-             <string>New…</string>
+             <string>New</string>
             </property>
            </widget>
           </item>
           <item row="0" column="1">
-           <widget class="QPushButton" name="pushButton_Edit">
-            <property name="toolTip">
-             <string>Open the selected item for editing (or double-click it)</string>
-            </property>
-            <property name="text">
-             <string>Edit</string>
-            </property>
-           </widget>
-          </item>
-          <item row="1" column="0">
-           <widget class="QPushButton" name="pushButton_Duplicate">
-            <property name="text">
-             <string>Duplicate</string>
-            </property>
-           </widget>
-          </item>
-          <item row="1" column="1">
-           <widget class="QPushButton" name="pushButton_Rename">
-            <property name="text">
-             <string>Rename…</string>
-            </property>
-           </widget>
-          </item>
-          <item row="2" column="0" colspan="2">
            <widget class="QPushButton" name="pushButton_Delete">
             <property name="text">
              <string>Delete…</string>
@@ -156,9 +132,6 @@
          </widget>
         </item>
         <item>
-         <widget class="ViewControlsBar" name="viewControlsBar"/>
-        </item>
-        <item>
          <widget class="TilesetView" name="canvasView"/>
         </item>
         <item>
@@ -192,33 +165,16 @@
            </spacer>
           </item>
           <item>
-           <widget class="QToolButton" name="toolButton_Undo">
+           <widget class="QPushButton" name="pushButton_Undo">
             <property name="text">
              <string>Undo</string>
             </property>
            </widget>
           </item>
           <item>
-           <widget class="QToolButton" name="toolButton_Redo">
+           <widget class="QPushButton" name="pushButton_Redo">
             <property name="text">
              <string>Redo</string>
-            </property>
-           </widget>
-          </item>
-          <item>
-           <widget class="QPushButton" name="pushButton_Revert">
-            <property name="toolTip">
-             <string>Throw away unsaved changes</string>
-            </property>
-            <property name="text">
-             <string>Revert</string>
-            </property>
-           </widget>
-          </item>
-          <item>
-           <widget class="QPushButton" name="pushButton_Save">
-            <property name="text">
-             <string>Save</string>
             </property>
            </widget>
           </item>
@@ -266,21 +222,15 @@
  </widget>
  <customwidgets>
   <customwidget>
-   <class>ViewControlsBar</class>
-   <extends>QWidget</extends>
-   <header>ui/viewcontrolsbar.h</header>
-   <container>0</container>
-  </customwidget>
-  <customwidget>
    <class>GbaColorPicker</class>
    <extends>QWidget</extends>
    <header>ui/gbacolorpicker.h</header>
    <container>0</container>
   </customwidget>
   <customwidget>
-   <class>LibraryPicker</class>
+   <class>TilemapPicker</class>
    <extends>QWidget</extends>
-   <header>ui/librarypicker.h</header>
+   <header>ui/tilemappicker.h</header>
    <container>0</container>
   </customwidget>
   <customwidget>

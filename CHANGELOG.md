@@ -5,6 +5,51 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0] - 2026-11-29
+### Added
+- Region selection in the tilemap: drag with the left or right mouse button to select a rectangle of metatiles. The
+  whole rectangle is highlighted, the canvas preview shows the whole block, and a click stamps it onto the active
+  layer as one undo step (right-click removes it again). A click selects a single metatile, as before.
+
+### Changed
+- The Prefab Editor is now the Tilemap Editor (Tools → Tilemap Editor…, Ctrl+E, or the Tilemap Editor… button in the
+  side panel). It edits one library metatile at a time:
+  - it opens with the first metatile loaded, and clicking another in its tilemap loads it straight away;
+  - edits stay in the editor as you move between metatiles (its tilemap shows them as you paint, and each metatile
+    has its own undo history). Cmd+S saves every change to the library at once, and closing the editor (or quitting)
+    asks whether to save them. A new metatile you never paint in isn't saved;
+  - its tilemap selects one metatile at a time and has its own selection, separate from the main window's;
+  - the metatile is scaled to fill the middle area without being stretched or cut off, centered on a black
+    background, with a grid line around every pixel, and follows the window's size;
+  - right-click a pixel to pick up its color (transparent included) for painting;
+  - Cmd+C copies the open metatile as a 16×16 image (transparent as `rgb(248,0,248)`). Cmd+V pastes an image from
+    the clipboard over it: its top-left 16×16 pixels, transparent where the image is smaller, with colors rounded
+    down to 15-bit and fully transparent pixels kept transparent, as one undo step. Anything else on the clipboard
+    is ignored;
+  - New adds a blank metatile to the editor's tilemap straight away.
+- The side panel and the Tilemap Editor show the tilemap: one grid of every library metatile, with no Metatiles /
+  Prefabs tabs. It always has 8 columns (the tileset's width) and lists metatiles oldest first, so each keeps its
+  place as new ones are added. The side panel opens wide enough to show all 8 columns.
+- The Tilemap Editor's grid follows the grid size in Preferences, like the main window.
+- Placing a metatile copies its pixels into the layer. Editing or deleting it in the library afterwards no longer
+  changes tilesets it was placed in.
+- Right-click removes a whole placement only for placements made since the tileset was opened. Otherwise it clears
+  the one cell, like Shift+right-click.
+- A tileset is now just `bottom.png`, `middle.png` and `top.png`: Save writes nothing else, and New Tileset no longer
+  saves straight away. A `poryset/tileset.json` from an older version is ignored and can be deleted.
+
+### Removed
+- Prefabs: the Prefabs tab, making prefabs of a chosen size, Duplicate and Rename, and the "Shared Metatiles Changed"
+  prompt.
+- The editor's Edit, Revert and Save buttons, zoom box and Ctrl+wheel zoom, and the editor zoom preference (the
+  metatile now always fills the space).
+- The 16×16 / 8×8 grid buttons above the main canvas and the editor canvas, and the View → Grid menu. Set the grid
+  size in Preferences instead.
+- Links between placed metatiles and the library, and everything built on them: the per-tileset
+  `poryset/tileset.json` file, the out-of-date / edited-outside / deleted-item banner and cell borders,
+  View → Show Link Status, the "Show link status borders" preference, the "Edited Outside poryset" prompt, opening a
+  tileset read-only when its mapping file can't be used, and the per-layer placement readout in the status bar.
+
 ## [0.1.0] - 2026-11-28
 ### Added
 - Initial qmake project, laid out like porymap.
@@ -83,6 +128,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - App icon showing three stacked layers (from `resources/images/poryset.png`; the macOS `resources/poryset.icns`
   and the Windows `resources/poryset.ico` are built from it), and the bundle identifier `io.github.poryset.poryset`.
 - Downloads that run without installing, like porymap: a zipped `poryset.app` for macOS (Apple Silicon and Intel)
-  and a zipped `poryset` folder with `poryset.exe` for Windows, plus a Linux `.tar.gz`. A tag builds all of them and
+  and a zipped, single, self-contained `poryset.exe` for Windows, plus a Linux `.tar.gz`. A tag builds all of them and
   attaches them to a draft GitHub Release, which is only made public when someone publishes it.
-- GitHub Actions build on Linux (Qt 5.14.2, 6.8), macOS (Qt 6.10) and Windows (Qt 6.8, MSVC).
+- GitHub Actions build on Linux (Qt 5.14.2, 6.8), macOS (Qt 6.10) and Windows (static Qt 6 from MSYS2, MinGW).

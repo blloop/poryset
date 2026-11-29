@@ -1,9 +1,13 @@
 name: Build poryset
 
-# Builds on every push and pull request. On a tag, the builds are also packaged
-# (standalone macOS and Windows apps as .zip, Linux .tar.gz), uploaded as workflow
-# artifacts, and attached to a DRAFT GitHub Release. A draft is only visible to
-# the repository's maintainers until someone clicks Publish on it.
+# Pushes to main (and manual runs) build and package poryset: zips of the
+# standalone macOS app and Windows .exe, and a Linux .tar.gz, kept as artifacts of
+# the run. Pull requests only build.
+#
+# Pushing a tag doesn't build anything. The release job finds the main run for
+# the tagged commit (waiting for it if it's still going), takes its packages and
+# attaches them to a DRAFT GitHub Release named after the tag. A draft is only
+# visible to the repository's maintainers until someone clicks Publish on it.
 
 on:
   push:
@@ -16,6 +20,7 @@ on:
 
 jobs:
   build-linux:
+    if: github.ref_type != 'tag'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -38,21 +43,22 @@ jobs:
           qmake poryset.pro
           make -j$(nproc)
 
-      - name: Package (tags only)
-        if: startsWith(github.ref, 'refs/tags/') && startsWith(matrix.qtversion, '6')
+      - name: Package
+        if: github.event_name != 'pull_request' && startsWith(matrix.qtversion, '6')
         run: |
           mkdir -p dist/poryset-linux
           cp poryset LICENSE.md README.md CHANGELOG.md dist/poryset-linux/
-          tar -czf poryset-${{ github.ref_name }}-linux.tar.gz -C dist poryset-linux
+          tar -czf poryset-linux.tar.gz -C dist poryset-linux
 
-      - name: Upload artifact (tags only)
-        if: startsWith(github.ref, 'refs/tags/') && startsWith(matrix.qtversion, '6')
+      - name: Upload package
+        if: github.event_name != 'pull_request' && startsWith(matrix.qtversion, '6')
         uses: actions/upload-artifact@v4
         with:
           name: poryset-linux
-          path: poryset-${{ github.ref_name }}-linux.tar.gz
+          path: poryset-linux.tar.gz
 
   build-macos:
+    if: github.ref_type != 'tag'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -77,71 +83,165 @@ jobs:
           qmake -config release poryset.pro
           make -j$(sysctl -n hw.ncpu)
 
-      - name: Package standalone app (tags only)
-        if: startsWith(github.ref, 'refs/tags/')
-        run: packaging/macos/package.sh poryset.app poryset-${{ github.ref_name }}-macos-${{ matrix.arch }}.zip
+      - name: Package standalone app
+        if: github.event_name != 'pull_request'
+        run: packaging/macos/package.sh poryset.app poryset-macos-${{ matrix.arch }}.zip
 
-      - name: Upload artifact (tags only)
-        if: startsWith(github.ref, 'refs/tags/')
+      - name: Upload package
+        if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@v4
         with:
           name: poryset-macos-${{ matrix.arch }}
-          path: poryset-${{ github.ref_name }}-macos-${{ matrix.arch }}.zip
+          path: poryset-macos-${{ matrix.arch }}.zip
 
   build-windows:
+    # A single, self-contained poryset.exe: Qt and the C++ runtime are linked in
+    # statically, using MSYS2's static Qt build and its MinGW compiler.
+    if: github.ref_type != 'tag'
     runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Set up MSVC
-        uses: ilammy/msvc-dev-cmd@v1
-
-      - name: Install Qt
-        uses: jurplel/install-qt-action@v4
+      - name: Install MSYS2 with static Qt
+        uses: msys2/setup-msys2@v2
         with:
-          version: '6.8.*'
-          arch: win64_msvc2022_64
+          msystem: UCRT64
+          update: true
+          # qt6-static doesn't install the static libraries it links against; these
+          # are the ones Qt Core and Gui need (the .pro leaves out the image plugins).
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-make
+            mingw-w64-ucrt-x86_64-qt6-static
+            mingw-w64-ucrt-x86_64-libpng
+            mingw-w64-ucrt-x86_64-pcre2
+            mingw-w64-ucrt-x86_64-glib2
+            mingw-w64-ucrt-x86_64-graphite2
+            mingw-w64-ucrt-x86_64-bzip2
+            mingw-w64-ucrt-x86_64-harfbuzz
+            mingw-w64-ucrt-x86_64-freetype
+            mingw-w64-ucrt-x86_64-brotli
+            mingw-w64-ucrt-x86_64-libb2
+            mingw-w64-ucrt-x86_64-openssl
+            mingw-w64-ucrt-x86_64-zstd
+            mingw-w64-ucrt-x86_64-zlib
+            mingw-w64-ucrt-x86_64-gettext-runtime
+            mingw-w64-ucrt-x86_64-libiconv
 
       - name: Build
-        shell: pwsh
         run: |
-          qmake -config release poryset.pro
-          nmake
+          QT=/ucrt64/qt6-static
+          QMAKE="$QT/bin/qmake.exe"
+          # A static Qt isn't relocatable: its qmake looks for its files where MSYS2
+          # built the package, not where MSYS2 is installed here ("Could not find
+          # qmake spec 'win32-g++'"). This qt.conf points it at the real folders.
+          QT_WIN=$(cygpath -m "$QT")
+          cat > qt-static.conf <<EOF
+          [Paths]
+          Prefix=$QT_WIN
+          Binaries=bin
+          LibraryExecutables=share/qt6/bin
+          Libraries=lib
+          Headers=include/qt6
+          Plugins=share/qt6/plugins
+          ArchData=share/qt6
+          Data=share/qt6
+          Translations=share/qt6/translations
+          Documentation=share/doc/qt6
+          HostPrefix=$QT_WIN
+          HostBinaries=bin
+          HostLibraryExecutables=share/qt6/bin
+          HostLibraries=lib
+          HostData=share/qt6
+          EOF
+          echo "Using $QMAKE with:"; cat qt-static.conf
+          "$QMAKE" -qtconf qt-static.conf -query
+          "$QMAKE" -qtconf qt-static.conf -config release poryset.pro
+          mingw32-make -j$(nproc)
+          EXE=$(find . -name poryset.exe -not -path './dist/*' | head -1)
+          mkdir -p dist && cp "$EXE" dist/poryset.exe
+          ls -l dist/poryset.exe
 
-      - name: Package standalone app (tags only)
-        if: startsWith(github.ref, 'refs/tags/')
-        shell: pwsh
+      - name: Check the exe needs only Windows' own DLLs
         run: |
-          $exe = Get-ChildItem -Recurse -Filter poryset.exe | Select-Object -First 1
-          packaging\windows\package.ps1 $exe.FullName poryset-${{ github.ref_name }}-windows.zip
+          objdump -p dist/poryset.exe | grep 'DLL Name' | tee dlls.txt
+          if grep -iE 'Qt6|libstdc|libgcc|libwinpthread|zlib|libpng|libfreetype|libharfbuzz|libpcre|libicu|libzstd|libb2|libdouble|libmd4c' dlls.txt; then
+            echo "error: poryset.exe still depends on the DLLs listed above" >&2
+            exit 1
+          fi
 
-      - name: Upload artifact (tags only)
-        if: startsWith(github.ref, 'refs/tags/')
+      - name: Package
+        # A zip holding just the standalone poryset.exe, like porymap's Windows release.
+        if: github.event_name != 'pull_request'
+        shell: pwsh
+        run: Compress-Archive -Path dist\poryset.exe -DestinationPath poryset-windows.zip
+
+      - name: Upload package
+        if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@v4
         with:
           name: poryset-windows
-          path: poryset-${{ github.ref_name }}-windows.zip
+          path: poryset-windows.zip
 
   draft-release:
-    if: startsWith(github.ref, 'refs/tags/')
-    needs: [build-linux, build-macos, build-windows]
+    # Tags only. Builds nothing: it reuses the packages from the main run for the
+    # tagged commit.
+    if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      TAG: ${{ github.ref_name }}
+      SHA: ${{ github.sha }}
     steps:
-      - name: Download packages
-        uses: actions/download-artifact@v4
-        with:
-          path: dist
-          merge-multiple: true
+      - name: Find the main run for this commit
+        id: run
+        run: |
+          find_run() {
+            gh run list --repo "$REPO" --workflow main.yml --branch main --event push --commit "$SHA" \
+              --limit 1 --json databaseId,status,conclusion --jq '.[0] // empty'
+          }
+          RUN=$(find_run)
+          if [ -z "$RUN" ]; then
+            echo "::error::No main build for $SHA. Push the commit to main (as the latest commit of that push), let it build, then tag it."
+            exit 1
+          fi
+          ID=$(echo "$RUN" | jq -r .databaseId)
+          echo "Using run $ID: https://github.com/$REPO/actions/runs/$ID"
+          if [ "$(echo "$RUN" | jq -r .status)" != "completed" ]; then
+            echo "Waiting for it to finish..."
+            gh run watch "$ID" --repo "$REPO" --exit-status --interval 30 > /dev/null || true
+          fi
+          CONCLUSION=$(gh run view "$ID" --repo "$REPO" --json conclusion --jq .conclusion)
+          if [ "$CONCLUSION" != "success" ]; then
+            echo "::error::The main build for $SHA didn't succeed ($CONCLUSION), so there's nothing to release."
+            exit 1
+          fi
+          echo "id=$ID" >> "$GITHUB_OUTPUT"
+
+      - name: Download its packages
+        run: |
+          gh run download "${{ steps.run.outputs.id }}" --repo "$REPO" --dir artifacts
+          mkdir -p dist
+          # poryset-windows.zip -> poryset-v0.2.0-windows.zip, and so on.
+          for f in artifacts/*/*; do
+            name=$(basename "$f")
+            cp "$f" "dist/poryset-$TAG-${name#poryset-}"
+          done
+          ls -l dist
 
       - name: Create draft release
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "${{ github.ref_name }}" dist/* \
-            --repo "${{ github.repository }}" \
+          gh release create "$TAG" dist/* \
+            --repo "$REPO" \
             --draft \
-            --title "poryset ${{ github.ref_name }}" \
+            --verify-tag \
+            --title "poryset $TAG" \
             --notes "See CHANGELOG.md for what's new."

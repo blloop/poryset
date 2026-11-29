@@ -29,10 +29,12 @@ TilesetView::TilesetView(QWidget *parent)
 }
 
 void TilesetView::setImage(const QImage &image) {
+    m_image = image;
     const QPixmap pixmap = QPixmap::fromImage(image);
     if (!m_pixmapItem) {
         m_pixmapItem = m_scene->addPixmap(pixmap);
         m_pixmapItem->setTransformationMode(Qt::FastTransformation);
+        m_pixmapItem->setVisible(!m_fit); // fit mode draws the pixels itself
     } else {
         m_pixmapItem->setPixmap(pixmap);
     }
@@ -46,6 +48,7 @@ void TilesetView::setImage(const QImage &image) {
 void TilesetView::clear() {
     m_scene->clear();
     m_pixmapItem = nullptr;
+    m_image = QImage();
     m_imageSize = QSize();
     m_scene->setSceneRect(QRectF());
     if (m_hovering) {
@@ -55,12 +58,61 @@ void TilesetView::clear() {
 }
 
 void TilesetView::setZoom(int zoom) {
-    zoom = qBound(1, zoom, 16);
+    if (m_fit) return; // fit mode picks the zoom
+    applyZoom(qBound(1, zoom, 16));
+}
+
+void TilesetView::applyZoom(int zoom) {
     if (zoom == m_zoom) {
         return;
     }
     m_zoom = zoom;
     setTransform(QTransform::fromScale(m_zoom, m_zoom));
+}
+
+void TilesetView::setFitToView(bool enabled) {
+    m_fit = enabled;
+    // Fit mode paints in viewport pixels (see drawFit), so the scene isn't scaled
+    // or scrolled, and the pixmap item is hidden.
+    const Qt::ScrollBarPolicy bars = enabled ? Qt::ScrollBarAlwaysOff : Qt::ScrollBarAsNeeded;
+    setHorizontalScrollBarPolicy(bars);
+    setVerticalScrollBarPolicy(bars);
+    setFrameShape(enabled ? QFrame::NoFrame : QFrame::StyledPanel);
+    setBackgroundBrush(enabled ? QBrush(Qt::black) : palette().color(QPalette::Dark));
+    if (m_pixmapItem) m_pixmapItem->setVisible(!enabled);
+    if (enabled) {
+        setTransform(QTransform());
+    } else {
+        setTransform(QTransform::fromScale(m_zoom, m_zoom));
+    }
+    viewport()->update();
+}
+
+QRect TilesetView::fitRect() const {
+    if (!m_fit || m_imageSize.isEmpty()) return QRect();
+    const QSize vp = viewport()->size();
+    // One scale for both directions: as big as fits, never past an edge, never stretched.
+    const qreal scale = qMin(qreal(vp.width()) / m_imageSize.width(), qreal(vp.height()) / m_imageSize.height());
+    const int w = qMin(vp.width(), qRound(m_imageSize.width() * scale));
+    const int h = qMin(vp.height(), qRound(m_imageSize.height() * scale));
+    return QRect((vp.width() - w) / 2, (vp.height() - h) / 2, w, h);
+}
+
+QVector<int> TilesetView::fitEdges(bool vertical) const {
+    const QRect r = fitRect();
+    const int count = vertical ? m_imageSize.height() : m_imageSize.width();
+    const int start = vertical ? r.top() : r.left();
+    const int length = vertical ? r.height() : r.width();
+    QVector<int> edges(count + 1);
+    for (int i = 0; i <= count; ++i) {
+        edges[i] = start + qRound(qreal(i) * length / count);
+    }
+    return edges;
+}
+
+void TilesetView::resizeEvent(QResizeEvent *event) {
+    QGraphicsView::resizeEvent(event);
+    if (m_fit) viewport()->update();
 }
 
 void TilesetView::setGridColor(const QColor &color) {
@@ -86,6 +138,18 @@ static QPoint eventPos(QMouseEvent *event) {
 }
 
 QPoint TilesetView::pixelAtViewPos(const QPoint &viewPos) const {
+    if (m_fit) {
+        if (m_imageSize.isEmpty()) return QPoint(-1, -1);
+        // The pixel whose drawn square contains the point (-1 or count when outside).
+        auto find = [](const QVector<int> &edges, int v) {
+            if (v < edges.first()) return -1;
+            for (int i = 0; i + 1 < edges.size(); ++i) {
+                if (v < edges[i + 1]) return i;
+            }
+            return int(edges.size()) - 1;
+        };
+        return QPoint(find(fitEdges(false), viewPos.x()), find(fitEdges(true), viewPos.y()));
+    }
     const QPointF scenePos = mapToScene(viewPos);
     return QPoint(qFloor(scenePos.x()), qFloor(scenePos.y()));
 }
@@ -153,6 +217,10 @@ void TilesetView::mouseReleaseEvent(QMouseEvent *event) {
 }
 
 void TilesetView::wheelEvent(QWheelEvent *event) {
+    if (m_fit) {
+        event->accept(); // the image always fills the view: nothing to zoom or scroll
+        return;
+    }
     if (!(event->modifiers() & Qt::ControlModifier)) {
         QGraphicsView::wheelEvent(event); // plain wheel scrolls
         return;
@@ -178,8 +246,57 @@ bool TilesetView::viewportEvent(QEvent *event) {
     return QGraphicsView::viewportEvent(event);
 }
 
+void TilesetView::drawFit(QPainter *painter) {
+    // Everything in viewport pixels, on the same edges: no gaps, no stretching,
+    // and every grid line sits exactly between two pixels.
+    painter->save();
+    painter->resetTransform();
+    painter->setRenderHint(QPainter::Antialiasing, false);
+    const QVector<int> xs = fitEdges(false);
+    const QVector<int> ys = fitEdges(true);
+    for (int y = 0; y + 1 < ys.size(); ++y) {
+        for (int x = 0; x + 1 < xs.size(); ++x) {
+            painter->fillRect(QRect(QPoint(xs[x], ys[y]), QPoint(xs[x + 1] - 1, ys[y + 1] - 1)), m_image.pixelColor(x, y));
+        }
+    }
+    // A line around every pixel; the metatile's border (and the 8 px lines in 8x8
+    // mode) use the grid color at full strength.
+    QColor strong = m_gridColor;
+    strong.setAlpha(255);
+    const QPen pixelPen(m_gridColor, 1);
+    const QPen strongPen(strong, 1);
+    auto isStrong = [this](int i, int count) {
+        return i == 0 || i == count || (m_gridSpacing == 8 && i % 8 == 0);
+    };
+    for (int i = 0; i < xs.size(); ++i) {
+        painter->setPen(isStrong(i, xs.size() - 1) ? strongPen : pixelPen);
+        const int x = qMin(xs[i], xs.last() - 1);
+        painter->drawLine(x, ys.first(), x, ys.last() - 1);
+    }
+    for (int i = 0; i < ys.size(); ++i) {
+        painter->setPen(isStrong(i, ys.size() - 1) ? strongPen : pixelPen);
+        const int y = qMin(ys[i], ys.last() - 1);
+        painter->drawLine(xs.first(), y, xs.last() - 1, y);
+    }
+    if (m_hoverOutline && m_hovering) {
+        // Black-and-white outline around the pixel under the mouse, visible on any color.
+        const QRect r(QPoint(xs[m_hoverPixel.x()], ys[m_hoverPixel.y()]),
+                      QPoint(xs[m_hoverPixel.x() + 1] - 1, ys[m_hoverPixel.y() + 1] - 1));
+        painter->setBrush(Qt::NoBrush);
+        painter->setPen(QPen(Qt::black, 1));
+        painter->drawRect(r);
+        painter->setPen(QPen(Qt::white, 1));
+        painter->drawRect(r.adjusted(1, 1, -1, -1));
+    }
+    painter->restore();
+}
+
 void TilesetView::drawForeground(QPainter *painter, const QRectF &rect) {
     if (!m_pixmapItem || m_imageSize.isEmpty()) {
+        return;
+    }
+    if (m_fit) {
+        drawFit(painter);
         return;
     }
     if (m_overlay.active) {
@@ -259,33 +376,11 @@ void TilesetView::drawForeground(QPainter *painter, const QRectF &rect) {
         painter->setPen(y % kMetatileGridPx == 0 ? major : minor);
         painter->drawLine(QPointF(area.left(), y), QPointF(area.right(), y));
     }
-
-    // Link-status markers (part 10): orange = out of date, red dashed = needs attention.
-    if (!m_cellMarks.isEmpty()) {
-        QPen orange(QColor(255, 140, 0), 2);
-        orange.setCosmetic(true);
-        QPen red(QColor(220, 0, 0), 2, Qt::DashLine);
-        red.setCosmetic(true);
-        painter->setBrush(Qt::NoBrush);
-        const qreal inset = 1.0 / qMax(1, m_zoom); // keep the border inside the cell
-        for (const CellMark &mark : m_cellMarks) {
-            const QRectF r(mark.cell.x() * kMetatileGridPx, mark.cell.y() * kMetatileGridPx, kMetatileGridPx, kMetatileGridPx);
-            if (!r.intersects(rect)) continue;
-            painter->setPen(mark.problem ? red : orange);
-            painter->drawRect(r.adjusted(inset, inset, -inset, -inset));
-        }
-    }
     painter->restore();
 }
 
-void TilesetView::setCellMarks(const QVector<CellMark> &marks) {
-    m_cellMarks = marks;
-    viewport()->update();
-}
-
 void TilesetView::updateHover(const QPoint &viewPos) {
-    const QPointF scenePos = mapToScene(viewPos);
-    const QPoint pixel(qFloor(scenePos.x()), qFloor(scenePos.y()));
+    const QPoint pixel = pixelAtViewPos(viewPos);
     const bool inside = m_pixmapItem
         && pixel.x() >= 0 && pixel.y() >= 0
         && pixel.x() < m_imageSize.width() && pixel.y() < m_imageSize.height();
