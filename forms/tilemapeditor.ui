@@ -42,7 +42,7 @@
        <string notr="true">background: #fff3cd; color: #5c4400; padding: 6px;</string>
       </property>
       <property name="text">
-       <string>This library was saved by a newer version of poryset, so it is read-only. Metatiles can be viewed but not changed.</string>
+       <string>The tilemap file can&apos;t be saved over without losing pixels (see the warning when poryset started), so it is read-only. It can be viewed but not changed.</string>
       </property>
       <property name="wordWrap">
        <bool>true</bool>
@@ -88,18 +88,34 @@
          <widget class="TilemapPicker" name="tilemapPicker"/>
         </item>
         <item>
-         <layout class="QGridLayout" name="gridLayout_ManagerButtons">
-          <item row="0" column="0">
-           <widget class="QPushButton" name="pushButton_New">
+         <layout class="QVBoxLayout" name="verticalLayout_ManagerButtons">
+          <item>
+           <widget class="QPushButton" name="pushButton_NewRow">
+            <property name="toolTip">
+             <string>Add a row of 8 empty metatiles to the bottom of the tilemap</string>
+            </property>
             <property name="text">
-             <string>New</string>
+             <string>New Row</string>
             </property>
            </widget>
           </item>
-          <item row="0" column="1">
-           <widget class="QPushButton" name="pushButton_Delete">
+          <item>
+           <widget class="QPushButton" name="pushButton_Clear">
+            <property name="toolTip">
+             <string>Make the open metatile fully transparent (you can undo it)</string>
+            </property>
             <property name="text">
-             <string>Delete…</string>
+             <string>Clear Cell</string>
+            </property>
+           </widget>
+          </item>
+          <item>
+           <widget class="QPushButton" name="pushButton_Import">
+            <property name="toolTip">
+             <string>Stamp metatiles into the tilemap from a tileset or an image</string>
+            </property>
+            <property name="text">
+             <string>Import from…</string>
             </property>
            </widget>
           </item>

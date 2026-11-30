@@ -57,7 +57,7 @@ MainWindow::MainWindow(const QString &libraryPath, const QString &configPath, QW
       ui(new Ui::MainWindow),
       m_config(configPath.isEmpty() ? Config::defaultFilePath() : configPath),
       m_library(new Library(libraryPath.isEmpty() ? Library::defaultFilePath() : libraryPath, this)),
-      m_session(new TilesetSession(m_library, this)),
+      m_session(new TilesetSession(this)),
       m_viewState(new ViewState(this)),
       m_positionLabel(new QLabel(this)),
       m_metatileLabel(new QLabel(this)),
@@ -113,8 +113,8 @@ MainWindow::MainWindow(const QString &libraryPath, const QString &configPath, QW
     ui->tilemapPicker->setLibrary(m_library);
     if (!m_library->loadWarnings().isEmpty()) {
         QTimer::singleShot(0, this, [this] {
-            QMessageBox box(QMessageBox::Warning, tr("Library Problems"),
-                            tr("There were problems reading the metatile library at %1.")
+            QMessageBox box(QMessageBox::Warning, tr("Tilemap Problems"),
+                            tr("There were problems reading the tilemap at %1.")
                                 .arg(QDir::toNativeSeparators(m_library->filePath())),
                             QMessageBox::Ok, this);
             box.setInformativeText(m_library->loadWarnings().join(QStringLiteral("\n\n")));
@@ -130,6 +130,7 @@ MainWindow::~MainWindow() {
 void MainWindow::openTilemapEditor() {
     if (!m_tilemapEditor) {
         m_tilemapEditor = new TilemapEditor(m_library, this);
+        m_tilemapEditor->setTilesetSession(m_session); // for Import from Tileset
         m_tilemapEditor->applyPreferences(m_prefs.gridMode, m_prefs.gridColor, m_prefs.pickerScale);
     }
     m_tilemapEditor->show();
@@ -458,7 +459,7 @@ void MainWindow::updateCanvasCursor() {
 }
 
 void MainWindow::updatePreview() {
-    const LayerGrid item = m_library->selectionGrid(ui->tilemapPicker->selection());
+    const LayerGrid item = m_library->region(ui->tilemapPicker->selectionRect());
     if (!m_session->isOpen() || !m_hovering || item.isNull()) {
         ui->tilesetView->clearOverlay();
         if (m_showingFitMessage) {
@@ -522,8 +523,8 @@ void MainWindow::onHoverLeft() {
 
 void MainWindow::onLeftClick(QPoint pixel) {
     if (!m_session->isOpen()) return;
-    const MetatileSelection selection = ui->tilemapPicker->selection();
-    if (selection.isEmpty()) {
+    const LayerGrid selection = m_library->region(ui->tilemapPicker->selectionRect());
+    if (selection.isNull()) {
         ui->statusBar->showMessage(tr("Select a metatile (or drag to select several) in the tilemap on the right "
                                       "to place it."), 4000);
         return;

@@ -38,6 +38,11 @@ namespace TilesetImage {
 // and a height that isn't a multiple of 64 is padded with transparent rows.
 TilesetLoadResult loadFolder(const QString &folderPath);
 
+// Any image as 15-bit 16x16 cells: colors floored, alpha 0 transparent, and the
+// size padded with transparent pixels up to whole cells (at least `minColumns`
+// cells wide). A null grid for a null or empty image.
+LayerGrid toLayerGrid(const QImage &image, int minColumns = 0);
+
 } // namespace TilesetImage
 
 } // namespace poryset

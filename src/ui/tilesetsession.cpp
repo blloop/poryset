@@ -36,9 +36,8 @@ private:
 
 } // namespace
 
-TilesetSession::TilesetSession(Library *library, QObject *parent)
+TilesetSession::TilesetSession(QObject *parent)
     : QObject(parent),
-      m_library(library),
       m_undoStack(new QUndoStack(this)) {
     connect(m_undoStack, &QUndoStack::cleanChanged, this, [this] { emit modifiedChanged(isModified()); });
 }
@@ -130,16 +129,16 @@ void TilesetSession::applyChanges(const QVector<EntryChange> &changes, bool undo
     refreshPixels();
 }
 
-bool TilesetSession::place(int cx, int cy, Layer layer, const MetatileSelection &selection) {
-    const LayerGrid pixels = m_library->selectionGrid(selection);
+bool TilesetSession::place(int cx, int cy, Layer layer, const LayerGrid &pixels) {
     if (!isOpen() || pixels.isNull() || !m_map.fits(cx, cy, pixels.widthMetatiles(), pixels.heightMetatiles())) {
         return false;
     }
     const QVector<EntryChange> changes = m_map.planPlace(cx, cy, layer, pixels, m_map.takeInstance());
     if (changes.isEmpty()) return false;
-    const QString text = (selection.width == 1 && selection.height == 1)
+    const int w = pixels.widthMetatiles(), h = pixels.heightMetatiles();
+    const QString text = (w == 1 && h == 1)
         ? tr("Place metatile on %1").arg(layerName(layer))
-        : tr("Place %1×%2 metatiles on %3").arg(selection.width).arg(selection.height).arg(layerName(layer));
+        : tr("Place %1×%2 metatiles on %3").arg(w).arg(h).arg(layerName(layer));
     m_undoStack->push(new MapChangeCommand(this, changes, text));
     return true;
 }

@@ -22,7 +22,7 @@ int main(int argc, char *argv[]) {
     parser.addHelpOption();
     parser.addVersionOption();
     QCommandLineOption libraryOption(QStringLiteral("library"),
-                                     QStringLiteral("Use this library file instead of the default one."),
+                                     QStringLiteral("Use this tilemap image instead of the default tilemap.png."),
                                      QStringLiteral("file"));
     parser.addOption(libraryOption);
     QCommandLineOption configOption(QStringLiteral("config"),

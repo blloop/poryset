@@ -3,18 +3,26 @@
 
 #include "core/compositor.h"
 #include "core/paintops.h"
+#include "core/tilesetfile.h"
+#include "core/tilesetimage.h"
+#include "ui/importwindow.h"
 #include "ui/tilemappicker.h"
+#include "ui/tilesetsession.h"
 #include "ui/viewstate.h"
 
 #include <QAction>
 #include <QClipboard>
 #include <QCloseEvent>
+#include <QFileDialog>
+#include <QFileInfo>
+#include <QFontDatabase>
 #include <QGuiApplication>
 #include <QImage>
-#include <QMimeData>
-#include <QFontDatabase>
+#include <QImageReader>
 #include <QLabel>
+#include <QMenu>
 #include <QMessageBox>
+#include <QMimeData>
 #include <QPushButton>
 #include <QUndoCommand>
 #include <QUndoGroup>
@@ -24,39 +32,34 @@ using namespace poryset;
 
 namespace {
 
-QString shortId(const QUuid &id) {
-    return id.toString(QUuid::WithoutBraces).left(8);
-}
-
 quint32 pixelKey(QPoint p) {
     return (static_cast<quint32>(p.y()) << 16) | static_cast<quint32>(p.x() & 0xFFFF);
 }
 
-QDateTime nowUtc() {
-    QDateTime t = QDateTime::currentDateTimeUtc();
-    t.setTime(QTime(t.time().hour(), t.time().minute(), t.time().second()));
-    return t;
+quint32 cellKey(const QPoint &cell) {
+    return (static_cast<quint32>(cell.y()) << 8) | static_cast<quint32>(cell.x() & 0xFF);
 }
 
 } // namespace
 
-// One pencil stroke on one metatile, undone and redone as a single step.
+// One change to one metatile's pixels (a pencil stroke, a paste, Clear), undone
+// and redone as a single step.
 class PaintStrokeCommand : public QUndoCommand {
 public:
     struct Change { QPoint pixel; GbaColor before; GbaColor after; };
 
     // alreadyApplied: the changes are on screen already (a stroke painted live), so
-    // the first redo() only records them. Otherwise (a paste) redo() applies them.
-    PaintStrokeCommand(TilemapEditor *editor, const QUuid &id, QVector<Change> changes,
+    // the first redo() only records them. Otherwise (paste, Clear) redo() applies them.
+    PaintStrokeCommand(TilemapEditor *editor, const QPoint &cell, QVector<Change> changes,
                        bool alreadyApplied = true, const QString &text = QObject::tr("Paint"))
-        : QUndoCommand(text), m_editor(editor), m_id(id), m_changes(std::move(changes)),
+        : QUndoCommand(text), m_editor(editor), m_cell(cell), m_changes(std::move(changes)),
           m_alreadyApplied(alreadyApplied) {}
 
     void undo() override {
         for (int i = m_changes.size() - 1; i >= 0; --i) {
-            m_editor->setPixel(m_id, m_changes[i].pixel, m_changes[i].before);
+            m_editor->setPixel(m_cell, m_changes[i].pixel, m_changes[i].before);
         }
-        m_editor->metatileChanged(m_id);
+        m_editor->metatileChanged(m_cell);
     }
     void redo() override {
         if (m_alreadyApplied) { // the stroke was painted live while dragging
@@ -64,14 +67,14 @@ public:
             return;
         }
         for (const Change &c : m_changes) {
-            m_editor->setPixel(m_id, c.pixel, c.after);
+            m_editor->setPixel(m_cell, c.pixel, c.after);
         }
-        m_editor->metatileChanged(m_id);
+        m_editor->metatileChanged(m_cell);
     }
 
 private:
     TilemapEditor *m_editor;
-    QUuid m_id;
+    QPoint m_cell;
     QVector<Change> m_changes;
     bool m_alreadyApplied;
 };
@@ -91,7 +94,12 @@ TilemapEditor::TilemapEditor(Library *library, QWidget *parent)
     ui->splitter->setStretchFactor(0, 0);
     ui->splitter->setStretchFactor(1, 1);
     ui->splitter->setStretchFactor(2, 0);
-    ui->splitter->setSizes({ ui->tilemapPicker->preferredWidth() + 12, 520, 170 }); // 12: the panel's margins
+    // The tilemap is always shown at 2×, and its panel is exactly as wide as that.
+    ui->tilemapPicker->setScale(2);
+    ui->tilemapPicker->setScaleControlsVisible(false);
+    const QMargins margins = ui->widget_Manager->layout()->contentsMargins();
+    ui->widget_Manager->setFixedWidth(ui->tilemapPicker->preferredWidth() + margins.left() + margins.right());
+    ui->splitter->setSizes({ ui->widget_Manager->width(), 520, 170 });
     ui->splitter->setHandleWidth(6);
     ui->splitter->handle(1)->setCursor(Qt::SplitHCursor);
     ui->splitter->handle(2)->setCursor(Qt::SplitHCursor);
@@ -111,9 +119,8 @@ TilemapEditor::TilemapEditor(Library *library, QWidget *parent)
     positionLabel->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
     statusBar()->addPermanentWidget(positionLabel);
     connect(ui->canvasView, &TilesetView::pixelHovered, this, [this, positionLabel](QPoint p) {
-        const LibraryMetatile *m = working(m_currentId);
-        if (!m) return;
-        const GbaColor c = m->pixels[p.y() * kMetatileDim + p.x()];
+        if (!isOpen()) return;
+        const GbaColor c = m_working.block(m_current.x(), m_current.y())[p.y() * kMetatileDim + p.x()];
         positionLabel->setText(tr("x %1, y %2  %3").arg(p.x()).arg(p.y())
                                    .arg(c.isTransparent() ? tr("transparent") : c.toHex()));
     });
@@ -126,9 +133,8 @@ TilemapEditor::TilemapEditor(Library *library, QWidget *parent)
 
     // Right-click a pixel: pick up its color (transparent included) for painting.
     connect(ui->canvasView, &TilesetView::rightClicked, this, [this](QPoint pixel, Qt::KeyboardModifiers) {
-        const LibraryMetatile *m = working(m_currentId);
-        if (!m || pixel.x() < 0 || pixel.y() < 0 || pixel.x() >= kMetatileDim || pixel.y() >= kMetatileDim) return;
-        const GbaColor color = m->pixels[pixel.y() * kMetatileDim + pixel.x()];
+        if (!isOpen() || pixel.x() < 0 || pixel.y() < 0 || pixel.x() >= kMetatileDim || pixel.y() >= kMetatileDim) return;
+        const GbaColor color = currentBlock()[pixel.y() * kMetatileDim + pixel.x()];
         ui->colorPicker->setColor(color);
         statusBar()->showMessage(color.isTransparent() ? tr("Picked transparent")
                                                        : tr("Picked %1").arg(color.toHex()), 3000);
@@ -164,14 +170,14 @@ TilemapEditor::TilemapEditor(Library *library, QWidget *parent)
         ui->pushButton_Redo->setEnabled(redoAction->isEnabled());
     });
 
-    // Save (Cmd+S on macOS, Ctrl+S elsewhere): writes every unsaved change to the library.
+    // Save (Cmd+S on macOS, Ctrl+S elsewhere): writes the tilemap.
     auto *saveAction = new QAction(tr("Save"), this);
     saveAction->setObjectName(QStringLiteral("actionSave"));
     saveAction->setShortcuts(QKeySequence::Save);
     saveAction->setShortcutContext(Qt::WindowShortcut);
     connect(saveAction, &QAction::triggered, this, [this] {
         if (m_library->isReadOnly()) {
-            statusBar()->showMessage(tr("The library is read-only, so nothing can be saved."), 4000);
+            statusBar()->showMessage(tr("The tilemap is read-only, so nothing can be saved."), 4000);
         } else if (!hasUnsavedChanges()) {
             statusBar()->showMessage(tr("Nothing to save."), 3000);
         } else {
@@ -194,23 +200,38 @@ TilemapEditor::TilemapEditor(Library *library, QWidget *parent)
     connect(pasteAction, &QAction::triggered, this, &TilemapEditor::pasteImage);
     addAction(pasteAction);
 
-    connect(ui->pushButton_New, &QPushButton::clicked, this, &TilemapEditor::newMetatile);
-    connect(ui->pushButton_Delete, &QPushButton::clicked, this, &TilemapEditor::deleteSelected);
+    connect(ui->pushButton_NewRow, &QPushButton::clicked, this, &TilemapEditor::newRow);
+    connect(ui->pushButton_Clear, &QPushButton::clicked, this, &TilemapEditor::clearMetatile);
+
+    // Import: a menu with the two sources.
+    auto *importMenu = new QMenu(ui->pushButton_Import);
+    QAction *fromTileset = importMenu->addAction(tr("Import from Tileset…"));
+    fromTileset->setObjectName(QStringLiteral("actionImportFromTileset"));
+    QAction *fromImage = importMenu->addAction(tr("Import from Image…"));
+    fromImage->setObjectName(QStringLiteral("actionImportFromImage"));
+    connect(fromTileset, &QAction::triggered, this, &TilemapEditor::importFromTileset);
+    connect(fromImage, &QAction::triggered, this, [this] { importFromImage(); });
+    ui->pushButton_Import->setMenu(importMenu);
 
     // The tilemap shows the editor's copy, one metatile selected at a time (no
     // region selection), separate from the main window's selection.
-    ui->tilemapPicker->setEmptyHint(tr("Nothing here yet. Click New to make a metatile."));
+    ui->tilemapPicker->setEmptyHint(tr("The tilemap is empty. Click New Row to start."));
     ui->tilemapPicker->setRegionSelectionEnabled(false);
     connect(ui->tilemapPicker, &TilemapPicker::selectionChanged, this, &TilemapEditor::onTilemapSelectionChanged);
     connect(m_library, &Library::changed, this, &TilemapEditor::onLibraryChanged);
     connect(m_viewState, &ViewState::transparentDisplayChanged, ui->tilemapPicker, &TilemapPicker::setTransparentDisplay);
 
-    syncFromLibrary();
+    m_saved = m_library->tilemap();
+    m_working = m_saved;
     refreshTilemap();
     updateUi();
 }
 
 TilemapEditor::~TilemapEditor() {
+    // The undo stacks are deleted after this, and a stack clears itself (signalling
+    // indexChanged) as it goes. Don't let that reach updateUi() once ui is gone.
+    for (QUndoStack *stack : m_stacks) disconnect(stack, nullptr, this, nullptr);
+    disconnect(m_undoGroup, nullptr, this, nullptr);
     delete ui;
 }
 
@@ -218,7 +239,7 @@ void TilemapEditor::applyPreferences(int gridSpacing, const QColor &gridColor, i
     // The grid size is set in Preferences (16 or 8 px), shared with the main window.
     m_viewState->setGridMode(gridSpacing == 8 ? GridMode::Grid8 : GridMode::Grid16);
     ui->canvasView->setGridColor(gridColor);
-    ui->tilemapPicker->setScale(pickerScale);
+    Q_UNUSED(pickerScale); // the editor's tilemap is always 2× (the main window's follows Preferences)
 }
 
 TilemapPicker *TilemapEditor::tilemapPicker() const {
@@ -228,66 +249,36 @@ TilemapPicker *TilemapEditor::tilemapPicker() const {
 // ---------------------------------------------------------------------------
 // The editor's copy
 
-LibraryMetatile *TilemapEditor::working(const QUuid &id) {
-    for (LibraryMetatile &m : m_working) {
-        if (m.id == id) return &m;
-    }
-    return nullptr;
+bool TilemapEditor::isOpen() const {
+    return m_current.x() >= 0 && m_current.y() >= 0 && m_current.x() < Library::kColumns
+        && m_current.y() < m_working.heightMetatiles();
 }
 
-const LibraryMetatile *TilemapEditor::working(const QUuid &id) const {
-    for (const LibraryMetatile &m : m_working) {
-        if (m.id == id) return &m;
-    }
-    return nullptr;
+LayerBlock &TilemapEditor::currentBlock() {
+    return m_working.block(m_current.x(), m_current.y());
 }
 
-bool TilemapEditor::isModified(const QUuid &id) const {
-    const LibraryMetatile *m = working(id);
-    if (!m) return false;
-    if (isNew(id)) return !isBlockEmpty(m->pixels); // a blank new one has nothing to save
-    const LibraryMetatile *saved = m_library->metatile(id);
-    return saved && saved->pixels != m->pixels;
+bool TilemapEditor::isModified(const QPoint &cell) const {
+    return Library::cell(m_working, cell.x(), cell.y()) != Library::cell(m_saved, cell.x(), cell.y());
 }
 
 int TilemapEditor::unsavedCount() const {
     int count = 0;
-    for (const LibraryMetatile &m : m_working) {
-        if (isModified(m.id)) ++count;
+    const int rows = qMax(m_working.heightMetatiles(), m_saved.heightMetatiles());
+    for (int row = 0; row < rows; ++row) {
+        for (int col = 0; col < Library::kColumns; ++col) {
+            if (isModified(QPoint(col, row))) ++count;
+        }
     }
     return count;
 }
 
 bool TilemapEditor::hasUnsavedChanges() const {
-    for (const LibraryMetatile &m : m_working) {
-        if (isModified(m.id)) return true;
-    }
-    return false;
+    return unsavedCount() > 0;
 }
 
-void TilemapEditor::syncFromLibrary() {
-    QVector<LibraryMetatile> next;
-    for (const LibraryMetatile &m : m_library->metatiles()) {
-        const LibraryMetatile *mine = working(m.id);
-        next.append(mine && !isNew(m.id) ? *mine : m); // keep unsaved edits
-        m_newIds.remove(m.id);                          // it's in the library now
-    }
-    for (const LibraryMetatile &m : m_working) {
-        if (isNew(m.id)) next.append(m); // new ones stay at the end
-    }
-    // Forget the history of metatiles that are gone.
-    for (const LibraryMetatile &m : m_working) {
-        bool kept = false;
-        for (const LibraryMetatile &n : next) {
-            if (n.id == m.id) { kept = true; break; }
-        }
-        if (!kept) dropStack(m.id);
-    }
-    m_working = next;
-}
-
-QUndoStack *TilemapEditor::stackFor(const QUuid &id) {
-    QUndoStack *&stack = m_stacks[id];
+QUndoStack *TilemapEditor::stackFor(const QPoint &cell) {
+    QUndoStack *&stack = m_stacks[cellKey(cell)];
     if (!stack) {
         stack = new QUndoStack(this);
         m_undoGroup->addStack(stack);
@@ -296,51 +287,54 @@ QUndoStack *TilemapEditor::stackFor(const QUuid &id) {
     return stack;
 }
 
-void TilemapEditor::dropStack(const QUuid &id) {
-    if (QUndoStack *stack = m_stacks.take(id)) {
+void TilemapEditor::dropStacks() {
+    for (QUndoStack *stack : m_stacks) {
         m_undoGroup->removeStack(stack);
         stack->deleteLater();
     }
+    m_stacks.clear();
 }
 
 // ---------------------------------------------------------------------------
 // The tilemap (left)
 
-void TilemapEditor::selectId(const QUuid &id) {
+void TilemapEditor::selectCell(const QPoint &cell) {
     m_selectingInTilemap = true;
-    if (id.isNull()) {
+    if (cell.x() < 0) {
         ui->tilemapPicker->clearSelection();
     } else {
-        ui->tilemapPicker->setSelection(id);
+        ui->tilemapPicker->setSelectedCell(cell);
     }
     m_selectingInTilemap = false;
 }
 
 void TilemapEditor::refreshTilemap() {
     m_selectingInTilemap = true; // a rebuild that keeps the selection isn't a click
-    ui->tilemapPicker->setMetatiles(m_working);
+    ui->tilemapPicker->setTilemap(m_working);
     m_selectingInTilemap = false;
 }
 
 void TilemapEditor::openFirstMetatile() {
-    if (!m_working.isEmpty()) {
-        openMetatile(m_working.first().id);
+    if (m_working.heightMetatiles() > 0) {
+        openMetatile(QPoint(0, 0));
     } else {
-        m_currentId = QUuid();
+        m_current = QPoint(-1, -1);
+        m_undoGroup->setActiveStack(nullptr);
         refreshCanvas();
+        selectCell(m_current);
         updateUi();
     }
 }
 
-void TilemapEditor::openMetatile(const QUuid &id) {
-    if (!working(id)) return;
-    if (id != m_currentId) {
+void TilemapEditor::openMetatile(const QPoint &cell) {
+    if (cell.x() < 0 || cell.y() < 0 || cell.x() >= Library::kColumns || cell.y() >= m_working.heightMetatiles()) return;
+    if (cell != m_current) {
         m_stroke = Stroke();
-        m_currentId = id;
-        m_undoGroup->setActiveStack(stackFor(id));
+        m_current = cell;
+        m_undoGroup->setActiveStack(stackFor(cell));
         refreshCanvas();
     }
-    selectId(id);
+    selectCell(cell);
     updateUi();
 }
 
@@ -349,30 +343,39 @@ void TilemapEditor::onTilemapSelectionChanged() {
         updateUi();
         return;
     }
-    const QUuid id = ui->tilemapPicker->selectedId();
-    if (id.isNull()) {
-        selectId(m_currentId); // cleared (Esc): the selection follows what's open
+    const QPoint cell = ui->tilemapPicker->selectedCell();
+    if (cell.x() < 0) {
+        selectCell(m_current); // cleared (Esc): the selection follows what's open
         return;
     }
-    openMetatile(id); // no prompt: unsaved edits stay in the editor's copy
+    openMetatile(cell); // no prompt: unsaved edits stay in the editor's copy
 }
 
 void TilemapEditor::onLibraryChanged() {
     if (m_saving) return; // saveAll() catches up afterwards
-    syncFromLibrary();
+    // The file changed (e.g. an import was saved): take it, keeping unsaved edits.
+    const LayerGrid saved = m_library->tilemap();
+    LayerGrid next = Library::withRows(saved, qMax(saved.heightMetatiles(), m_working.heightMetatiles()));
+    for (int row = 0; row < m_working.heightMetatiles(); ++row) {
+        for (int col = 0; col < Library::kColumns; ++col) {
+            if (isModified(QPoint(col, row))) next.block(col, row) = m_working.block(col, row);
+        }
+    }
+    m_saved = saved;
+    m_working = next;
     refreshTilemap();
-    if (!working(m_currentId)) {
-        openFirstMetatile(); // e.g. after deleting the open one
+    if (!isOpen()) {
+        openFirstMetatile();
     } else {
         refreshCanvas();
-        selectId(m_currentId);
+        selectCell(m_current);
     }
     updateUi();
 }
 
 void TilemapEditor::showEvent(QShowEvent *event) {
     QMainWindow::showEvent(event);
-    if (m_currentId.isNull() || !working(m_currentId)) {
+    if (!isOpen()) {
         openFirstMetatile();
     }
 }
@@ -381,39 +384,39 @@ void TilemapEditor::showEvent(QShowEvent *event) {
 // Display
 
 void TilemapEditor::refreshCanvas() {
-    const LibraryMetatile *m = working(m_currentId);
-    if (!m) {
+    if (!isOpen()) {
         ui->canvasView->clear();
         return;
     }
     LayerGrid grid(1, 1);
-    grid.block(0, 0) = m->pixels;
+    grid.block(0, 0) = currentBlock();
     ui->canvasView->setImage(poryset::render(grid, m_viewState->transparentDisplay()));
 }
 
-QString TilemapEditor::title(const QUuid &id) const {
-    return isNew(id) ? tr("New metatile") : tr("Metatile %1").arg(shortId(id));
+QString TilemapEditor::title(const QPoint &cell) const {
+    return tr("Metatile %1 (%2, %3)").arg(cell.y() * Library::kColumns + cell.x()).arg(cell.x()).arg(cell.y());
 }
 
 void TilemapEditor::updateUi() {
     const bool readOnly = m_library->isReadOnly();
-    const bool open = working(m_currentId) != nullptr;
+    const bool open = isOpen();
     const int unsaved = unsavedCount();
 
     ui->label_ReadOnlyBanner->setVisible(readOnly);
     if (!open) {
-        ui->label_Header->setText(tr("The tilemap is empty. Click New to make a metatile."));
+        ui->label_Header->setText(tr("The tilemap is empty. Click New Row to start."));
     } else {
-        QString header = QStringLiteral("<b>%1</b>").arg(title(m_currentId).toHtmlEscaped());
-        if (isModified(m_currentId)) header += tr(" <i>(edited)</i>");
+        QString header = QStringLiteral("<b>%1</b>").arg(title(m_current).toHtmlEscaped());
+        if (isModified(m_current)) header += tr(" <i>(edited)</i>");
         ui->label_Header->setText(header);
     }
     // [*]: macOS shows the unsaved dot in the close button; elsewhere it's a "*".
     setWindowTitle(tr("Tilemap Editor[*]"));
     setWindowModified(unsaved > 0);
 
-    ui->pushButton_New->setEnabled(!readOnly);
-    ui->pushButton_Delete->setEnabled(!readOnly && open);
+    ui->pushButton_NewRow->setEnabled(!readOnly);
+    ui->pushButton_Clear->setEnabled(!readOnly && open && !isBlockEmpty(m_working.block(m_current.x(), m_current.y())));
+    ui->pushButton_Import->setEnabled(!readOnly);
 
     if (unsaved == 0) {
         ui->label_DraftNote->clear();
@@ -425,32 +428,32 @@ void TilemapEditor::updateUi() {
 }
 
 void TilemapEditor::updateCanvasCursor() {
-    const bool canPaint = working(m_currentId) && !m_library->isReadOnly();
+    const bool canPaint = isOpen() && !m_library->isReadOnly();
     ui->canvasView->viewport()->setCursor(canPaint ? Qt::CrossCursor : Qt::ForbiddenCursor);
 }
 
 // ---------------------------------------------------------------------------
 // Painting
 
-void TilemapEditor::setPixel(const QUuid &id, QPoint pixel, GbaColor color) {
-    LibraryMetatile *m = working(id);
-    if (m && pixel.x() >= 0 && pixel.y() >= 0 && pixel.x() < kMetatileDim && pixel.y() < kMetatileDim) {
-        m->pixels[pixel.y() * kMetatileDim + pixel.x()] = color;
+void TilemapEditor::setPixel(const QPoint &cell, QPoint pixel, GbaColor color) {
+    if (cell.x() < 0 || cell.y() < 0 || cell.x() >= Library::kColumns || cell.y() >= m_working.heightMetatiles()) return;
+    if (pixel.x() >= 0 && pixel.y() >= 0 && pixel.x() < kMetatileDim && pixel.y() < kMetatileDim) {
+        m_working.block(cell.x(), cell.y())[pixel.y() * kMetatileDim + pixel.x()] = color;
     }
 }
 
-void TilemapEditor::metatileChanged(const QUuid &id) {
-    if (id == m_currentId) refreshCanvas();
+void TilemapEditor::metatileChanged(const QPoint &cell) {
+    if (cell == m_current) refreshCanvas();
     refreshTilemap(); // the thumbnail shows the edit
     updateUi();
 }
 
 void TilemapEditor::onStrokeStarted(QPoint pixel) {
-    if (!working(m_currentId)) {
+    if (!isOpen()) {
         return;
     }
     if (m_library->isReadOnly()) {
-        statusBar()->showMessage(tr("The library is read-only, so nothing can be painted."), 4000);
+        statusBar()->showMessage(tr("The tilemap is read-only, so nothing can be painted."), 4000);
         return;
     }
     m_stroke = Stroke();
@@ -486,17 +489,16 @@ void TilemapEditor::onStrokeEnded() {
     for (const QPoint &p : stroke.order) {
         changes.append({ p, stroke.before.value(pixelKey(p)), stroke.color });
     }
-    stackFor(m_currentId)->push(new PaintStrokeCommand(this, m_currentId, changes)); // already painted; push records it
+    stackFor(m_current)->push(new PaintStrokeCommand(this, m_current, changes)); // already painted; push records it
     ui->colorPicker->noteUsed(stroke.color);
-    metatileChanged(m_currentId);
+    metatileChanged(m_current);
 }
 
 void TilemapEditor::paintPixel(QPoint pixel) {
-    LibraryMetatile *m = working(m_currentId);
-    if (!m || pixel.x() < 0 || pixel.y() < 0 || pixel.x() >= kMetatileDim || pixel.y() >= kMetatileDim) {
+    if (!isOpen() || pixel.x() < 0 || pixel.y() < 0 || pixel.x() >= kMetatileDim || pixel.y() >= kMetatileDim) {
         return; // dragging outside the canvas
     }
-    GbaColor &target = m->pixels[pixel.y() * kMetatileDim + pixel.x()];
+    GbaColor &target = currentBlock()[pixel.y() * kMetatileDim + pixel.x()];
     if (target == m_stroke.color) {
         return;
     }
@@ -511,32 +513,53 @@ void TilemapEditor::paintPixel(QPoint pixel) {
 // ---------------------------------------------------------------------------
 // Actions
 
+void TilemapEditor::newRow() {
+    const int row = m_working.heightMetatiles();
+    m_working = Library::withRows(m_working, row + 1);
+    refreshTilemap();
+    openMetatile(QPoint(0, row));
+}
+
+void TilemapEditor::clearMetatile() {
+    if (!isOpen()) return;
+    QVector<PaintStrokeCommand::Change> changes;
+    const LayerBlock &block = currentBlock();
+    for (int i = 0; i < kPixelsPerLayer; ++i) {
+        if (!block[i].isTransparent()) {
+            changes.append({ QPoint(i % kMetatileDim, i / kMetatileDim), block[i], GbaColor::transparent() });
+        }
+    }
+    if (changes.isEmpty()) return;
+    m_stroke = Stroke();
+    stackFor(m_current)->push(new PaintStrokeCommand(this, m_current, changes, false, tr("Clear")));
+    statusBar()->showMessage(tr("Cleared %1.").arg(title(m_current)), 3000);
+}
+
 void TilemapEditor::copyMetatile() {
-    const LibraryMetatile *m = working(m_currentId);
-    if (!m) return;
+    if (!isOpen()) return;
     // Transparent pixels as rgb(248,0,248), as in poryset's PNGs, so pasting it back is exact.
     QImage image(kMetatileDim, kMetatileDim, QImage::Format_RGB32);
+    const LayerBlock &block = currentBlock();
     for (int i = 0; i < kPixelsPerLayer; ++i) {
-        image.setPixel(i % kMetatileDim, i / kMetatileDim, m->pixels[i].toRgb());
+        image.setPixel(i % kMetatileDim, i / kMetatileDim, block[i].toRgb());
     }
     QGuiApplication::clipboard()->setImage(image);
-    statusBar()->showMessage(tr("Copied %1.").arg(title(m_currentId)), 3000);
+    statusBar()->showMessage(tr("Copied %1.").arg(title(m_current)), 3000);
 }
 
 void TilemapEditor::pasteImage() {
     const QMimeData *data = QGuiApplication::clipboard()->mimeData();
     if (!data || !data->hasImage()) return; // not an image: nothing to do, no message
     const QImage image = qvariant_cast<QImage>(data->imageData()).convertToFormat(QImage::Format_ARGB32);
-    if (image.isNull()) return;
-    const LibraryMetatile *m = working(m_currentId);
-    if (!m) return;
+    if (image.isNull() || !isOpen()) return;
     if (m_library->isReadOnly()) {
-        statusBar()->showMessage(tr("The library is read-only, so nothing can be pasted."), 4000);
+        statusBar()->showMessage(tr("The tilemap is read-only, so nothing can be pasted."), 4000);
         return;
     }
     // The image's top-left 16x16 pixels; anything it doesn't cover is transparent.
     // Colors are rounded down to 15-bit; fully transparent pixels are transparent.
     QVector<PaintStrokeCommand::Change> changes;
+    const LayerBlock &block = currentBlock();
     for (int y = 0; y < kMetatileDim; ++y) {
         for (int x = 0; x < kMetatileDim; ++x) {
             GbaColor color = GbaColor::transparent();
@@ -544,7 +567,7 @@ void TilemapEditor::pasteImage() {
                 const QRgb rgb = image.pixel(x, y);
                 if (qAlpha(rgb) != 0) color = GbaColor::fromRgb(rgb);
             }
-            const GbaColor before = m->pixels[y * kMetatileDim + x];
+            const GbaColor before = block[y * kMetatileDim + x];
             if (before != color) changes.append({ QPoint(x, y), before, color });
         }
     }
@@ -553,117 +576,125 @@ void TilemapEditor::pasteImage() {
         statusBar()->showMessage(tr("Pasted (no change)."), 3000);
         return;
     }
-    stackFor(m_currentId)->push(new PaintStrokeCommand(this, m_currentId, changes, false, tr("Paste")));
+    stackFor(m_current)->push(new PaintStrokeCommand(this, m_current, changes, false, tr("Paste")));
     statusBar()->showMessage(tr("Pasted a %1×%2 image.").arg(image.width()).arg(image.height()), 3000);
 }
 
-void TilemapEditor::newMetatile() {
-    LibraryMetatile m;
-    m.id = QUuid::createUuid();
-    m.pixels = LayerBlock{};
-    m.created = m.modified = nowUtc();
-    m_working.append(m);
-    m_newIds.insert(m.id);
-    refreshTilemap();
-    openMetatile(m.id);
-}
-
 bool TilemapEditor::saveAll() {
-    QVector<LibraryMetatile> changed;
-    QVector<QUuid> blankNew;
-    for (const LibraryMetatile &m : m_working) {
-        if (isModified(m.id)) {
-            changed.append(m);
-        } else if (isNew(m.id)) {
-            blankNew.append(m.id); // nothing painted: nothing to save
-        }
-    }
     m_saving = true;
-    const MetatileBatchResult result = m_library->saveMetatiles(changed);
+    QString error;
+    const bool ok = m_library->save(m_working, &error);
     m_saving = false;
-    if (!result.ok) {
-        QMessageBox::warning(this, tr("Could Not Save"), result.error);
+    if (!ok) {
+        QMessageBox::warning(this, tr("Could Not Save"), error);
         return false;
     }
-    // New metatiles identical to one already in the library weren't added: use that one.
-    for (auto it = result.merged.cbegin(); it != result.merged.cend(); ++it) {
-        for (int i = 0; i < m_working.size(); ++i) {
-            if (m_working[i].id == it.key()) { m_working.removeAt(i); break; }
-        }
-        m_newIds.remove(it.key());
-        dropStack(it.key());
-        if (m_currentId == it.key()) m_currentId = it.value();
-    }
-    for (const QUuid &id : blankNew) {
-        for (int i = 0; i < m_working.size(); ++i) {
-            if (m_working[i].id == id) { m_working.removeAt(i); break; }
-        }
-        m_newIds.remove(id);
-        dropStack(id);
-    }
-    syncFromLibrary(); // everything saved now matches the library
+    // The file is only as tall as it needs to be; so is the tilemap shown here.
+    m_saved = m_library->tilemap();
+    m_working = m_saved;
     refreshTilemap();
-    if (!working(m_currentId)) {
+    if (!isOpen()) {
         openFirstMetatile();
     } else {
-        m_undoGroup->setActiveStack(stackFor(m_currentId));
         refreshCanvas();
-        selectId(m_currentId);
+        selectCell(m_current);
     }
     updateUi();
-    const int saved = result.added + result.updated;
-    statusBar()->showMessage(saved == 1 ? tr("Saved 1 metatile.") : tr("Saved %1 metatiles.").arg(saved), 5000);
-    if (!result.merged.isEmpty()) {
-        QMessageBox::information(this, tr("Metatile Already Exists"),
-                                 result.merged.size() == 1
-                                     ? tr("A new metatile was identical to one already in the library, so it wasn't "
-                                          "added again.")
-                                     : tr("%1 new metatiles were identical to ones already in the library, so they "
-                                          "weren't added again.").arg(result.merged.size()));
-    }
+    statusBar()->showMessage(tr("Saved the tilemap."), 5000);
     return true;
 }
 
 void TilemapEditor::discardAll() {
-    m_working.clear();
-    m_newIds.clear();
-    for (const QUuid &id : m_stacks.keys()) dropStack(id);
+    m_working = m_saved;
+    dropStacks();
     m_stroke = Stroke();
-    syncFromLibrary();
     refreshTilemap();
-    if (working(m_currentId)) {
-        const QUuid id = m_currentId;
-        m_currentId = QUuid();
-        openMetatile(id);
+    if (isOpen()) {
+        const QPoint cell = m_current;
+        m_current = QPoint(-1, -1);
+        openMetatile(cell);
     } else {
         openFirstMetatile();
     }
 }
 
-void TilemapEditor::deleteSelected() {
-    const QUuid id = m_currentId;
-    if (!working(id)) return;
-    if (isNew(id)) {
-        // Not in the library yet: just drop it.
-        for (int i = 0; i < m_working.size(); ++i) {
-            if (m_working[i].id == id) { m_working.removeAt(i); break; }
+// ---------------------------------------------------------------------------
+// Import
+
+bool TilemapEditor::readyToImport() {
+    if (m_library->isReadOnly()) {
+        QMessageBox::warning(this, tr("Can't Import"), tr("The tilemap is read-only, so nothing can be imported."));
+        return false;
+    }
+    if (!hasUnsavedChanges()) return true;
+    // Import saves straight to the tilemap file, so the editor's changes go first.
+    QMessageBox box(QMessageBox::Question, tr("Unsaved Changes"),
+                    tr("Save the Tilemap Editor's changes before importing?"),
+                    QMessageBox::Save | QMessageBox::Cancel, this);
+    box.setDefaultButton(QMessageBox::Save);
+    return box.exec() == QMessageBox::Save && saveAll();
+}
+
+void TilemapEditor::importFromTileset() {
+    if (!readyToImport()) return;
+    MetatileGrid grid;
+    QString name;
+    if (m_session && m_session->isOpen()) {
+        grid = m_session->pixels();
+        name = m_session->name();
+    } else {
+        const QString folder = QFileDialog::getExistingDirectory(this, tr("Choose a Tileset to Import From"));
+        if (folder.isEmpty()) return;
+        const TilesetFile::LoadResult loaded = TilesetFile::load(folder);
+        if (!loaded.ok) {
+            QMessageBox::warning(this, tr("Could Not Open Tileset"), loaded.error);
+            return;
         }
-        m_newIds.remove(id);
-        dropStack(id);
-        refreshTilemap();
-        openFirstMetatile();
+        grid = loaded.map.toGrid();
+        name = loaded.name;
+    }
+    QVector<LayerGrid> layers;
+    QStringList labels;
+    for (Layer layer : kAllLayers) {
+        LayerGrid g(grid.widthMetatiles(), grid.heightMetatiles());
+        for (int cy = 0; cy < grid.heightMetatiles(); ++cy) {
+            for (int cx = 0; cx < grid.widthMetatiles(); ++cx) {
+                g.block(cx, cy) = grid.metatile(cx, cy).layer(layer);
+            }
+        }
+        layers.append(g);
+        labels.append(layerName(layer));
+    }
+    openImport(tr("Import from Tileset — %1").arg(name), labels, layers);
+}
+
+void TilemapEditor::importFromImage(const QString &givenPath) {
+    if (!readyToImport()) return;
+    QString path = givenPath;
+    if (path.isEmpty()) {
+        path = QFileDialog::getOpenFileName(this, tr("Choose an Image to Import From"), QString(),
+                                            tr("Images (*.png *.bmp *.gif *.jpg *.jpeg)"));
+        if (path.isEmpty()) return;
+    }
+    QImageReader reader(path);
+    const QImage image = reader.read();
+    if (image.isNull()) {
+        QMessageBox::warning(this, tr("Could Not Open Image"),
+                             tr("\"%1\" couldn't be read: %2").arg(QFileInfo(path).fileName(), reader.errorString()));
         return;
     }
-    const auto answer = QMessageBox::question(
-        this, tr("Delete Metatile?"),
-        tr("Delete metatile %1 from the library? This can't be undone.").arg(shortId(id))
-            + QStringLiteral("\n\n") + tr("Tilesets you've placed it in aren't changed."),
-        QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel);
-    if (answer != QMessageBox::Yes) return;
-    QString error;
-    if (!m_library->removeMetatile(id, &error)) { // onLibraryChanged() opens another one
-        QMessageBox::warning(this, tr("Could Not Delete Metatile"), error);
-    }
+    // Colors rounded down to 15-bit, alpha 0 transparent, padded to whole 16x16 cells.
+    openImport(tr("Import from Image — %1").arg(QFileInfo(path).fileName()),
+               { QFileInfo(path).fileName() }, { TilesetImage::toLayerGrid(image) });
+}
+
+void TilemapEditor::openImport(const QString &windowTitle, const QStringList &labels, const QVector<LayerGrid> &sources) {
+    auto *window = new ImportWindow(m_library, labels, sources, this);
+    window->setAttribute(Qt::WA_DeleteOnClose);
+    window->setWindowTitle(windowTitle + QStringLiteral("[*]"));
+    window->setTransparentDisplay(m_viewState->transparentDisplay());
+    window->setWindowModality(Qt::WindowModal); // the tilemap can't change underneath it
+    window->show();
 }
 
 void TilemapEditor::closeEvent(QCloseEvent *event) {

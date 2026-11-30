@@ -99,5 +99,21 @@ TilesetLoadResult loadFolder(const QString &folderPath) {
     return result;
 }
 
+LayerGrid toLayerGrid(const QImage &image, int minColumns) {
+    if (image.isNull() || image.width() == 0 || image.height() == 0) return LayerGrid();
+    const QImage argb = image.convertToFormat(QImage::Format_ARGB32);
+    const int cols = qMax(minColumns, (argb.width() + kMetatileDim - 1) / kMetatileDim);
+    const int rows = (argb.height() + kMetatileDim - 1) / kMetatileDim;
+    LayerGrid grid(cols, rows);
+    for (int y = 0; y < argb.height(); ++y) {
+        const QRgb *line = reinterpret_cast<const QRgb *>(argb.constScanLine(y));
+        for (int x = 0; x < argb.width() && x < cols * kMetatileDim; ++x) {
+            const ImportedPixel p = importRgba(line[x]);
+            if (!p.color.isTransparent()) grid.setPixel(x, y, p.color);
+        }
+    }
+    return grid;
+}
+
 } // namespace TilesetImage
 } // namespace poryset

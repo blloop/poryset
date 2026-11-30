@@ -34,6 +34,7 @@ compile_commands.json
 .DS_Store
 Thumbs.db
 
-# Throwaway library used for manual testing
+# Throwaway tilemap and settings used for manual testing
+/testdata/scratch-tilemap.png*
 /testdata/scratch-library.json*
 /testdata/scratch.cfg

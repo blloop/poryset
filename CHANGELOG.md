@@ -5,6 +5,29 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.1] - 2026-11-29
+### Added
+- Import from… in the Tilemap Editor: Import from Tileset… (the open tileset's Bottom, Middle and Top layers, side by side
+  and labelled; with no tileset open it asks for a tileset folder) or Import from Image… (any image; colors rounded
+  down to 15-bit, fully transparent pixels transparent). Click a metatile, or drag with either mouse button, to select
+  a rectangle of metatiles within one layer or image, then click in the tilemap to stamp it there, with a preview
+  like the main window's. The tilemap goes on past its last row, so you can stamp anywhere below it. File → Save
+  (Cmd+S) writes the tilemap; closing with unsaved stamps asks first. If the Tilemap Editor has unsaved changes,
+  Import asks to save them first.
+- New Row in the Tilemap Editor adds a row of 8 empty metatiles at the bottom.
+
+### Changed
+- The tilemap is now a single PNG (`tilemap.png` in the app data folder), 8 metatiles wide, instead of a list of
+  metatiles in `library.json`. A metatile is a 16×16 cell of it; empty cells are fully transparent. It's saved only
+  as tall as its last non-empty row, and the main window and the Tilemap Editor show it at that height. An existing
+  `library.json` isn't used. `--library` now takes the tilemap image.
+- The Tilemap Editor's Delete… is now Clear Cell: it makes the open metatile transparent, as an unsaved change you
+  can undo. Its buttons (New Row, Clear Cell, Import from…) are stacked full width under the tilemap, which is always
+  shown at 2× (no thumbnail size buttons there; the main window keeps them).
+
+### Fixed
+- A crash when quitting after editing in the Tilemap Editor.
+
 ## [0.2.0] - 2026-11-29
 ### Added
 - Region selection in the tilemap: drag with the left or right mouse button to select a rectangle of metatiles. The

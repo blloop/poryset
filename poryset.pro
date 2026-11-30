@@ -64,6 +64,7 @@ SOURCES += src/main.cpp \
     src/core/tilesetmap.cpp \
     src/core/tilesetscaffold.cpp \
     src/ui/gbacolorpicker.cpp \
+    src/ui/importwindow.cpp \
     src/ui/tilemappicker.cpp \
     src/ui/newtilesetdialog.cpp \
     src/ui/preferencesdialog.cpp \
@@ -87,6 +88,7 @@ HEADERS += include/mainwindow.h \
     include/core/tilesetmap.h \
     include/core/tilesetscaffold.h \
     include/ui/gbacolorpicker.h \
+    include/ui/importwindow.h \
     include/ui/tilemappicker.h \
     include/ui/newtilesetdialog.h \
     include/ui/preferencesdialog.h \

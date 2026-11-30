@@ -6,8 +6,12 @@ images that [porytiles](https://github.com/grunt-lucas/porytiles) compiles.
 
 poryset writes transparency as `rgb(248,0,248)`, so run porytiles with `--extrinsic-transparency 248,0,248`.
 
+Your metatiles live in the **tilemap**: one PNG, 8 metatiles (128 px) wide, in the app data folder. A metatile is a
+16×16 cell of it, and empty cells are fully transparent. The Tilemap Editor paints metatiles and imports them from a
+tileset or any image.
+
 A tileset is just its three PNGs; poryset writes nothing else into the tileset folder. Placing a metatile copies its
-pixels into the layer, so editing or deleting it in the library later doesn't change tilesets it was placed in.
+pixels into the layer, so changing the tilemap later doesn't change tilesets it was placed in.
 
 The design and build plan are in [part_00_overview.md](part_00_overview.md) and the `part_NN_*.md` files.
 
@@ -84,11 +88,11 @@ Open `poryset.pro` in Qt Creator, choose a kit, and press Run.
 
 ## Running with separate data (for testing)
 
-poryset keeps its metatile library and settings in the app data folder (`~/Library/Application Support/poryset/` on
-macOS). To try things without touching them, point it at other files:
+poryset keeps its tilemap (`tilemap.png`) and settings in the app data folder (`~/Library/Application Support/poryset/`
+on macOS). To try things without touching them, point it at other files:
 
 ```bash
-open build/poryset.app --args --library "$PWD/testdata/scratch-library.json" --config "$PWD/testdata/scratch.cfg"
+open build/poryset.app --args --library "$PWD/testdata/scratch-tilemap.png" --config "$PWD/testdata/scratch.cfg"
 ```
 
 Both paths must be absolute when you use `open` (it starts the app from `/`). `poryset <tileset-folder>` also opens a

@@ -8,7 +8,6 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QScrollArea>
-#include <QScrollBar>
 #include <QStyle>
 #include <QToolButton>
 #include <QToolTip>
@@ -20,13 +19,7 @@ using namespace poryset;
 
 namespace tilemappicker_detail {
 
-struct PickerItem {
-    QUuid id;
-    QImage image; // 16x16, single layer
-    QString tooltip;
-};
-
-// Paints the tilemap grid and handles clicks and drag-selection on it.
+// Paints the tilemap and handles clicks and drag-selection on it.
 class PickerCanvas : public QWidget {
 public:
     explicit PickerCanvas(QWidget *parent) : QWidget(parent) {
@@ -37,15 +30,14 @@ public:
 
     std::function<void(const QRect &)> onSelecting; // while dragging (cells)
     std::function<void(const QRect &)> onSelected;  // press without drag, or drag finished (cells)
-    std::function<void(int)> onActivated;           // item index (double-click)
+    std::function<void(const QPoint &)> onActivated; // double-click (cell)
     std::function<void()> onEscape;
 
-    void setItems(QVector<PickerItem> items) {
-        m_items = std::move(items);
+    void setImage(const QImage &image, int rows) {
+        m_image = image;
+        m_rows = rows;
         relayout();
     }
-    const QVector<PickerItem> &items() const { return m_items; }
-
     void setScale(int scale) {
         m_scale = scale;
         relayout();
@@ -60,39 +52,27 @@ public:
     }
     void setRegionSelection(bool enabled) { m_regionSelection = enabled; }
     int unit() const { return kMetatileDim * m_scale; }
-    int rows() const { return (m_items.size() + TilemapPicker::kColumns - 1) / TilemapPicker::kColumns; }
-    QRect cellRect(int col, int row) const { return QRect(col * unit(), row * unit(), unit(), unit()); }
-    QRect itemRect(int index) const {
-        if (index < 0 || index >= m_items.size()) return QRect();
-        return cellRect(index % TilemapPicker::kColumns, index / TilemapPicker::kColumns);
-    }
-    int indexOf(const QUuid &id) const {
-        for (int i = 0; i < m_items.size(); ++i) {
-            if (m_items[i].id == id) return i;
-        }
-        return -1;
+    QRect cellRect(const QPoint &cell) const {
+        if (cell.x() < 0 || cell.y() < 0 || cell.x() >= TilemapPicker::kColumns || cell.y() >= m_rows) return QRect();
+        return QRect(cell.x() * unit(), cell.y() * unit(), unit(), unit());
     }
 
 protected:
     void relayout() {
-        const int w = TilemapPicker::kColumns * unit();
-        const int h = m_items.isEmpty() ? 60 : rows() * unit();
-        setFixedSize(w, h);
+        setFixedSize(TilemapPicker::kColumns * unit(), m_rows == 0 ? 60 : m_rows * unit());
         update();
     }
 
     void paintEvent(QPaintEvent *) override {
         QPainter p(this);
         p.fillRect(rect(), palette().color(QPalette::Base));
-        if (m_items.isEmpty()) {
+        if (m_rows == 0) {
             p.setPen(palette().color(QPalette::PlaceholderText));
             p.drawText(rect().adjusted(6, 6, -6, -6), Qt::AlignHCenter | Qt::AlignTop | Qt::TextWordWrap, m_emptyHint);
             return;
         }
         p.setRenderHint(QPainter::SmoothPixmapTransform, false);
-        for (int i = 0; i < m_items.size(); ++i) {
-            p.drawImage(itemRect(i), m_items[i].image);
-        }
+        p.drawImage(QRect(0, 0, TilemapPicker::kColumns * unit(), m_rows * unit()), m_image);
         if (!m_selection.isNull()) {
             // The whole selected rectangle: a light tint plus a 2 px accent border
             // with a 1 px contrasting inner line.
@@ -109,15 +89,15 @@ protected:
         }
     }
 
-    // The grid cell under `pos`, clamped into the grid; invalid if the grid is empty.
+    // The cell under `pos`, clamped into the tilemap; (-1, -1) if it's empty or (not clamping) outside.
     QPoint cellAt(const QPoint &pos, bool clamp) const {
-        if (m_items.isEmpty()) return QPoint(-1, -1);
+        if (m_rows == 0) return QPoint(-1, -1);
         int col = pos.x() < 0 ? -1 : pos.x() / unit();
         int row = pos.y() < 0 ? -1 : pos.y() / unit();
         if (clamp) {
             col = qBound(0, col, TilemapPicker::kColumns - 1);
-            row = qBound(0, row, rows() - 1);
-        } else if (col < 0 || row < 0 || col >= TilemapPicker::kColumns || row >= rows()) {
+            row = qBound(0, row, m_rows - 1);
+        } else if (col < 0 || row < 0 || col >= TilemapPicker::kColumns || row >= m_rows) {
             return QPoint(-1, -1);
         }
         return QPoint(col, row);
@@ -141,11 +121,10 @@ protected:
 
     void mousePressEvent(QMouseEvent *event) override {
         if (!m_regionSelection) {
-            // One metatile, selected on press. Empty slots don't change the selection.
+            // One metatile, selected on press.
             if (event->button() == Qt::LeftButton) {
                 const QPoint cell = cellAt(posOf(event), false);
-                const int i = cell.x() < 0 ? -1 : cell.y() * TilemapPicker::kColumns + cell.x();
-                if (i >= 0 && i < m_items.size() && onSelected) onSelected(QRect(cell, QSize(1, 1)));
+                if (cell.x() >= 0 && onSelected) onSelected(QRect(cell, QSize(1, 1)));
             }
             event->accept();
             return;
@@ -188,8 +167,7 @@ protected:
     void mouseDoubleClickEvent(QMouseEvent *event) override {
         if (event->button() == Qt::LeftButton) {
             const QPoint cell = cellAt(posOf(event), false);
-            const int i = cell.x() < 0 ? -1 : cell.y() * TilemapPicker::kColumns + cell.x();
-            if (i >= 0 && i < m_items.size() && onActivated) onActivated(i);
+            if (cell.x() >= 0 && onActivated) onActivated(cell);
         }
     }
 
@@ -209,9 +187,10 @@ protected:
         if (e->type() == QEvent::ToolTip) {
             auto *help = static_cast<QHelpEvent *>(e);
             const QPoint cell = cellAt(help->pos(), false);
-            const int i = cell.x() < 0 ? -1 : cell.y() * TilemapPicker::kColumns + cell.x();
-            if (i >= 0 && i < m_items.size()) {
-                QToolTip::showText(help->globalPos(), m_items[i].tooltip, this, itemRect(i));
+            if (cell.x() >= 0) {
+                const int index = cell.y() * TilemapPicker::kColumns + cell.x();
+                QToolTip::showText(help->globalPos(), tr("Metatile %1 (%2, %3)").arg(index).arg(cell.x()).arg(cell.y()),
+                                   this, cellRect(cell));
             } else {
                 QToolTip::hideText();
                 e->ignore();
@@ -222,7 +201,8 @@ protected:
     }
 
 private:
-    QVector<PickerItem> m_items;
+    QImage m_image;
+    int m_rows = 0;
     int m_scale = TilemapPicker::kDefaultScale;
     QRect m_selection;
     QString m_emptyHint;
@@ -235,7 +215,6 @@ private:
 } // namespace tilemappicker_detail
 
 using tilemappicker_detail::PickerCanvas;
-using tilemappicker_detail::PickerItem;
 
 // ---------------------------------------------------------------------------
 
@@ -262,45 +241,43 @@ TilemapPicker::TilemapPicker(QWidget *parent) : QWidget(parent) {
     m_canvas->onSelected = [this](const QRect &cells) {
         applySelection(cells, true);
     };
-    m_canvas->onActivated = [this](int index) {
-        const QUuid id = m_ids.value(index);
-        applySelection(QRect(index % kColumns, index / kColumns, 1, 1), true);
-        emit itemActivated(id);
+    m_canvas->onActivated = [this](const QPoint &cell) {
+        applySelection(QRect(cell, QSize(1, 1)), true);
+        emit cellActivated(cell);
     };
     m_canvas->onEscape = [this] { clearSelection(); };
 
     // Thumbnail size.
-    auto *scaleRow = new QHBoxLayout();
+    m_scaleRow = new QWidget(this);
+    auto *scaleRow = new QHBoxLayout(m_scaleRow);
+    scaleRow->setContentsMargins(0, 0, 0, 0);
     scaleRow->setSpacing(2);
-    m_scaleDown = new QToolButton(this);
+    m_scaleDown = new QToolButton(m_scaleRow);
     m_scaleDown->setObjectName(QStringLiteral("toolButton_ScaleDown"));
     m_scaleDown->setText(QStringLiteral("−"));
     m_scaleDown->setToolTip(tr("Smaller thumbnails"));
-    m_scaleLabel = new QLabel(this);
+    m_scaleLabel = new QLabel(m_scaleRow);
     m_scaleLabel->setObjectName(QStringLiteral("label_Scale"));
     m_scaleLabel->setAlignment(Qt::AlignCenter);
-    m_scaleUp = new QToolButton(this);
+    m_scaleUp = new QToolButton(m_scaleRow);
     m_scaleUp->setObjectName(QStringLiteral("toolButton_ScaleUp"));
     m_scaleUp->setText(QStringLiteral("+"));
     m_scaleUp->setToolTip(tr("Bigger thumbnails"));
     scaleRow->addWidget(m_scaleDown);
     scaleRow->addWidget(m_scaleLabel, 1);
     scaleRow->addWidget(m_scaleUp);
-    layout->addLayout(scaleRow);
+    layout->addWidget(m_scaleRow);
 
     connect(m_scaleDown, &QToolButton::clicked, this, [this] { setScale(m_scale - 1); });
     connect(m_scaleUp, &QToolButton::clicked, this, [this] { setScale(m_scale + 1); });
 
     setEmptyHint(tr("The tilemap is empty."));
     setScale(kDefaultScale);
+    rebuild();
 }
 
-int TilemapPicker::rowCount() const {
-    return (m_ids.size() + kColumns - 1) / kColumns;
-}
-
-QRect TilemapPicker::itemRect(const QUuid &id) const {
-    return m_canvas->itemRect(m_canvas->indexOf(id));
+QRect TilemapPicker::cellRect(const QPoint &cell) const {
+    return m_canvas->cellRect(cell);
 }
 
 int TilemapPicker::preferredWidth() const {
@@ -313,17 +290,21 @@ void TilemapPicker::setLibrary(Library *library) {
     }
     m_library = library;
     if (m_library) {
-        connect(m_library, &Library::changed, this, &TilemapPicker::rebuild);
+        connect(m_library, &Library::changed, this, [this] {
+            m_grid = m_library->tilemap();
+            rebuild();
+        });
+        m_grid = m_library->tilemap();
     }
     rebuild();
 }
 
-void TilemapPicker::setMetatiles(const QVector<LibraryMetatile> &metatiles) {
+void TilemapPicker::setTilemap(const LayerGrid &tilemap) {
     if (m_library) {
         disconnect(m_library, nullptr, this, nullptr);
         m_library = nullptr;
     }
-    m_list = metatiles;
+    m_grid = Library::withRows(tilemap, tilemap.heightMetatiles());
     rebuild();
 }
 
@@ -338,7 +319,6 @@ void TilemapPicker::setEmptyHint(const QString &hint) {
 }
 
 void TilemapPicker::setRegionSelectionEnabled(bool enabled) {
-    m_regionSelection = enabled;
     m_canvas->setRegionSelection(enabled);
     if (!enabled && !m_selRect.isNull() && (m_selRect.width() > 1 || m_selRect.height() > 1)) {
         applySelection(QRect(m_selRect.topLeft(), QSize(1, 1)), true);
@@ -353,45 +333,20 @@ void TilemapPicker::setScale(int scale) {
     m_scaleUp->setEnabled(m_scale < kMaxScale);
 }
 
-MetatileSelection TilemapPicker::selection() const {
-    MetatileSelection sel;
-    if (m_selRect.isNull()) return sel;
-    sel.width = m_selRect.width();
-    sel.height = m_selRect.height();
-    for (int row = m_selRect.top(); row <= m_selRect.bottom(); ++row) {
-        for (int col = m_selRect.left(); col <= m_selRect.right(); ++col) {
-            sel.ids.append(m_ids.value(row * kColumns + col)); // null past the last metatile
-        }
-    }
-    return sel;
-}
-
-QUuid TilemapPicker::selectedId() const {
-    if (m_selRect.isNull()) return QUuid();
-    return m_ids.value(m_selRect.top() * kColumns + m_selRect.left());
-}
-
-QVector<QUuid> TilemapPicker::selectedIds() const {
-    QVector<QUuid> ids;
-    for (const QUuid &id : selection().ids) {
-        if (!id.isNull()) ids.append(id);
-    }
-    return ids;
+void TilemapPicker::setScaleControlsVisible(bool visible) {
+    m_scaleRow->setVisible(visible);
 }
 
 void TilemapPicker::setSelectionRect(const QRect &cells) {
     applySelection(cells, true);
 }
 
-void TilemapPicker::setSelection(const QUuid &id) {
-    const int index = m_ids.indexOf(id);
-    if (index < 0) {
-        clearSelection();
-        return;
+void TilemapPicker::setSelectedCell(const QPoint &cell) {
+    applySelection(QRect(cell, QSize(1, 1)), true);
+    const QRect r = cellRect(cell);
+    if (r.isValid()) {
+        m_scrollArea->ensureVisible(r.center().x(), r.center().y(), r.width() / 2 + 4, r.height() / 2 + 4);
     }
-    applySelection(QRect(index % kColumns, index / kColumns, 1, 1), true);
-    const QRect r = itemRect(id);
-    m_scrollArea->ensureVisible(r.center().x(), r.center().y(), r.width() / 2 + 4, r.height() / 2 + 4);
 }
 
 void TilemapPicker::clearSelection() {
@@ -399,18 +354,8 @@ void TilemapPicker::clearSelection() {
 }
 
 void TilemapPicker::applySelection(const QRect &cells, bool notify) {
-    QRect next = cells.normalized().intersected(QRect(0, 0, kColumns, rowCount()));
+    QRect next = cells.isNull() ? QRect() : cells.intersected(QRect(0, 0, kColumns, m_grid.heightMetatiles()));
     if (next.isEmpty()) next = QRect();
-    // Nothing but empty slots past the last metatile: nothing to select.
-    if (!next.isNull()) {
-        bool any = false;
-        for (int row = next.top(); row <= next.bottom() && !any; ++row) {
-            for (int col = next.left(); col <= next.right() && !any; ++col) {
-                any = row * kColumns + col < m_ids.size();
-            }
-        }
-        if (!any) next = QRect();
-    }
     const bool changed = next != m_selRect;
     m_selRect = next;
     m_canvas->setSelection(next);
@@ -420,40 +365,12 @@ void TilemapPicker::applySelection(const QRect &cells, bool notify) {
 }
 
 void TilemapPicker::rebuild() {
-    rebuildFrom(m_library ? m_library->metatiles() : m_list);
-}
-
-void TilemapPicker::rebuildFrom(const QVector<LibraryMetatile> &metatiles) {
-    const QUuid selectedBefore = selectedId();
-    QVector<PickerItem> items;
-    m_ids.clear();
-    {
-        // Oldest first (library order), so metatiles keep their places as new ones are added.
-        for (const LibraryMetatile &m : metatiles) {
-            LayerGrid grid(1, 1);
-            grid.block(0, 0) = m.pixels;
-            PickerItem item;
-            item.id = m.id;
-            item.image = poryset::render(grid, m_display);
-            item.tooltip = tr("Metatile %1").arg(m.id.toString(QUuid::WithoutBraces).left(8));
-            items.append(item);
-            m_ids.append(m.id);
-        }
-    }
-    m_canvas->setItems(items);
-
-    if (!m_regionSelection) {
-        // One metatile at a time: keep that metatile selected wherever it is now,
-        // or select nothing if it's gone. (Keeping the cell would quietly select
-        // whatever moved into it.)
-        const int index = selectedBefore.isNull() ? -1 : m_ids.indexOf(selectedBefore);
-        applySelection(index < 0 ? QRect() : QRect(index % kColumns, index / kColumns, 1, 1), true);
-        return;
-    }
-    // Keep the selection where it is (its metatiles may have changed), trimmed to the grid.
+    const int rows = m_grid.heightMetatiles();
+    m_canvas->setImage(rows > 0 ? poryset::render(m_grid, m_display) : QImage(), rows);
+    // Cells keep their places, so the selection stays (trimmed to the tilemap).
     const QRect before = m_selRect;
     applySelection(before, false);
     if (!before.isNull()) {
-        emit selectionChanged(); // the selected pixels may differ even if the rectangle didn't
+        emit selectionChanged(); // the selected pixels may have changed even if the rectangle didn't
     }
 }

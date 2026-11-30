@@ -1,7 +1,6 @@
 #ifndef TILESETSESSION_H
 #define TILESETSESSION_H
 
-#include "core/library.h"
 #include "core/tilesetfile.h"
 #include "core/tilesetmap.h"
 
@@ -19,7 +18,7 @@ class TilesetSession : public QObject {
     Q_OBJECT
 
 public:
-    explicit TilesetSession(poryset::Library *library, QObject *parent = nullptr);
+    explicit TilesetSession(QObject *parent = nullptr);
 
     // Starts a session from imported PNG pixels.
     void open(const QString &name, const QString &folderPath, const poryset::MetatileGrid &pngPixels);
@@ -44,10 +43,10 @@ public:
     QUndoStack *undoStack() const { return m_undoStack; }
     bool isModified() const;
 
-    // Stamps a tilemap selection onto `layer` with its top-left at (cx, cy), as one
-    // undo step. Empty slots in the selection place as transparent. Returns false
-    // (and does nothing) if it doesn't fit or the selection is empty.
-    bool place(int cx, int cy, poryset::Layer layer, const poryset::MetatileSelection &selection);
+    // Stamps a block of metatiles (from the tilemap) onto `layer` with its top-left
+    // at (cx, cy), as one undo step. Empty cells place as transparent. Returns false
+    // (and does nothing) if it doesn't fit or the block is empty.
+    bool place(int cx, int cy, poryset::Layer layer, const poryset::LayerGrid &pixels);
     // Removes the placement (made since opening) under (cx, cy) on `layer`, or
     // just that cell's pixels if they aren't from one. False if there was nothing to remove.
     bool removePlacementAt(int cx, int cy, poryset::Layer layer);
@@ -66,7 +65,6 @@ signals:
 private:
     void refreshPixels();
 
-    poryset::Library *m_library;
     QUndoStack *m_undoStack;
     QString m_name;
     QString m_folderPath;
